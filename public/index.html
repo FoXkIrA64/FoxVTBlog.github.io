@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="es">
+    <head>
+        <meta charset="UTF-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1.0">
+        <title>FoxVT Blog</title>
+        <link rel="stylesheet" href="./styles.css">
+        <script type="module" src="./app.js"></script>
+    </head>
+    <body>
+        <header class="card">
+            <h1>FoxVT Blog</h1>
+            <p id="greeting">Inicia sesión para publicar, comentar y personalizar tu perfil.</p>
+            <p id="auth-status" class="status" aria-live="polite">Conectando con Supabase...</p>
+            <div class="button-row">
+                <button id="login-google" type="button" disabled>Continuar con Google</button>
+                <button id="login-github" type="button" disabled>Continuar con GitHub</button>
+                <button id="logout" type="button" hidden>Cerrar sesión</button>
+            </div>
+        </header>
+
+        <nav class="card" aria-label="Navegación principal">
+            <a href="#profile">Perfil</a>
+            <a href="#featured">Publicación de FoxKira64</a>
+            <a href="#wall">Muro</a>
+        </nav>
+
+        <main>
+            <section id="profile" class="card">
+                <h2>Perfil</h2>
+                <div id="profile-card" class="profile-card">
+                    <img id="profile-background" class="profile-background" alt="" hidden>
+                    <div class="profile-shade"></div>
+                    <div class="profile-content">
+                        <img id="profile-avatar" class="profile-avatar" alt="Foto de perfil" hidden>
+                        <h3 id="profile-name">Inicia sesión para ver tu perfil</h3>
+                        <p id="profile-bio"></p>
+                        <p id="music-status">Conecta Spotify para mostrar lo que estás escuchando.</p>
+                        <p id="music-track"></p>
+                        <div class="button-row">
+                            <button id="spotify-connect" type="button" hidden>Conectar Spotify</button>
+                            <button id="spotify-refresh" type="button" hidden>Actualizar música</button>
+                            <button id="spotify-disconnect" type="button" hidden>Desconectar Spotify</button>
+                        </div>
+                    </div>
+                </div>
+
+                <details id="profile-settings" hidden>
+                    <summary>Personalizar perfil</summary>
+                    <form id="profile-form">
+                        <p>
+                            <label for="profile-name-input">Nombre visible</label><br>
+                            <input id="profile-name-input" type="text" maxlength="40" required>
+                        </p>
+                        <p>
+                            <label for="profile-bio-input">Descripción</label><br>
+                            <textarea id="profile-bio-input" rows="3" maxlength="300"></textarea>
+                        </p>
+                        <p>
+                            <label for="avatar-url">Foto de perfil (URL HTTPS)</label><br>
+                            <input id="avatar-url" type="url" maxlength="2048">
+                            <br><label for="avatar-file">o cargar una imagen (máximo 5 MB)</label><br>
+                            <input id="avatar-file" type="file" accept="image/jpeg,image/png,image/webp,image/gif">
+                        </p>
+                        <p>
+                            <label for="background-url">Fondo del perfil (URL HTTPS)</label><br>
+                            <input id="background-url" type="url" maxlength="2048">
+                            <br><label for="background-file">o cargar una imagen (máximo 5 MB)</label><br>
+                            <input id="background-file" type="file" accept="image/jpeg,image/png,image/webp,image/gif">
+                        </p>
+                        <p>
+                            <label for="profile-font">Fuente</label><br>
+                            <select id="profile-font">
+                                <option value="Arial">Arial</option>
+                                <option value="Georgia">Georgia</option>
+                                <option value="Verdana">Verdana</option>
+                                <option value="Trebuchet MS">Trebuchet MS</option>
+                                <option value="Courier New">Courier New</option>
+                            </select>
+                        </p>
+                        <button id="save-profile" type="submit">Guardar perfil</button>
+                        <p id="profile-status" class="status" aria-live="polite"></p>
+                    </form>
+                </details>
+            </section>
+
+            <section id="featured" class="card">
+                <h2>Publicación principal de FoxKira64</h2>
+                <p>FoxKira64 puede publicar en este espacio; los demás usuarios pueden comentar.</p>
+                <form id="featured-form" hidden>
+                    <label for="featured-body">Publicación principal</label><br>
+                    <textarea id="featured-body" rows="4" maxlength="2000" required></textarea><br>
+                    <button id="save-featured" type="submit">Publicar como FoxKira64</button>
+                </form>
+                <p id="featured-status" class="status" aria-live="polite"></p>
+                <article id="featured-post" class="featured-post"></article>
+                <div id="featured-comments"></div>
+                <form id="featured-comment-form">
+                    <label for="featured-comment-body">Comentar</label><br>
+                    <textarea id="featured-comment-body" rows="3" maxlength="1000" required disabled></textarea><br>
+                    <button id="send-featured-comment" type="submit" disabled>Enviar comentario</button>
+                </form>
+            </section>
+
+            <section id="wall" class="card">
+                <h2>Muro de publicaciones</h2>
+                <form id="post-form">
+                    <label for="post-body">Comparte una publicación</label><br>
+                    <textarea id="post-body" rows="4" maxlength="2000" required disabled></textarea><br>
+                    <button id="publish-post" type="submit" disabled>Publicar</button>
+                </form>
+                <p id="wall-status" class="status" aria-live="polite"></p>
+                <div id="posts"></div>
+            </section>
+        </main>
+
+        <dialog id="public-profile-dialog">
+            <form method="dialog" class="dialog-close">
+                <button type="submit">Cerrar</button>
+            </form>
+            <div class="profile-card">
+                <img id="public-profile-background" class="profile-background" alt="" hidden>
+                <div class="profile-shade"></div>
+                <div class="profile-content">
+                    <img id="public-profile-avatar" class="profile-avatar" alt="Foto de perfil" hidden>
+                    <h2 id="public-profile-name"></h2>
+                    <p id="public-profile-bio"></p>
+                    <p id="public-music-status"></p>
+                    <p id="public-music-track"></p>
+                </div>
+            </div>
+        </dialog>
+    </body>
+</html>
