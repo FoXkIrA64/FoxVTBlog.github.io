@@ -9,9 +9,17 @@
     </head>
     <body>
         <header class="site-header card">
-            <a class="brand" href="#home"><h1>FoxVT Blog</h1></a>
-            <p id="greeting">Inicia sesión o crea una cuenta para entrar al muro.</p>
-            <p id="auth-status" class="status" aria-live="polite">Conectando con Supabase...</p>
+            <a class="brand" href="#home">
+                <img class="server-icon" src="./server-icon.svg" alt="Icono del servidor">
+                <span class="brand-copy">
+                    <h1>FoxVT Blog</h1>
+                    <small>RED SOCIAL // COMUNIDAD</small>
+                </span>
+            </a>
+            <div class="header-meta">
+                <p id="greeting">Inicia sesión o crea una cuenta para entrar al muro.</p>
+                <p id="auth-status" class="status" aria-live="polite">Conectando con Supabase...</p>
+            </div>
             <div class="button-row">
                 <button id="profile-nav-avatar" class="avatar-button" type="button" aria-label="Abrir mi perfil" hidden>
                     <img id="nav-avatar" alt="">
@@ -116,7 +124,7 @@
             </section>
 
             <section id="home-page" class="page" hidden>
-                <section id="featured" class="card">
+                <section id="featured" class="card feed-sidebar">
                     <h2>Publicación principal de FoxKira64</h2>
                     <p>FoxKira64 puede publicar en este espacio; los demás usuarios pueden comentar.</p>
                     <form id="featured-form" hidden>
@@ -134,7 +142,7 @@
                     </form>
                 </section>
 
-                <section id="wall" class="card">
+                <section id="wall" class="card feed-main">
                     <h2>Muro de publicaciones</h2>
                     <form id="post-form">
                         <label for="post-body">¿Qué estás pensando?</label><br>
@@ -168,6 +176,7 @@
                             </button>
                             <h2 id="profile-name"></h2>
                             <p id="profile-username"></p>
+                            <p id="profile-role-badge" class="role-badge" hidden></p>
                             <p id="profile-bio"></p>
                             <dl id="profile-details" class="profile-details"></dl>
                             <button id="follow-profile" type="button" hidden></button>

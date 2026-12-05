@@ -10,9 +10,13 @@ La biografía, estudios, trabajo, imágenes y personalización son opcionales. E
 
 El perfil tiene apartados para publicaciones, respuestas/comentarios e imágenes. La galería acepta imágenes JPEG, PNG, WebP o GIF de hasta 5 MB.
 
+## Estilo visual
+
+La interfaz usa una estética cyberpunk azul, con fondo generado en CSS y un icono de servidor en `public/server-icon.svg`. Reemplaza ese SVG para personalizar el icono.
+
 ## Base de datos
 
-Antes de publicar esta versión, aplica en orden todas las migraciones de `supabase/migrations`. Las migraciones de perfil separan la fecha de nacimiento y crean la vista pública que calcula la edad. `20261205130000_social_settings.sql` añade follows, notificaciones, privacidad de publicaciones y almacenamiento privado de sus archivos adjuntos.
+Antes de publicar esta versión, aplica en orden todas las migraciones de `supabase/migrations`. Las migraciones de perfil separan la fecha de nacimiento y crean la vista pública que calcula la edad. `20261205130000_social_settings.sql` añade follows, notificaciones, privacidad de publicaciones y almacenamiento privado de sus archivos adjuntos. `20261205150000_site_owner.sql` asigna la cuenta configurada como FoxKira64 y activa controles de moderación; ejecútala después de las anteriores.
 
 ## Spotify Edge Functions
 

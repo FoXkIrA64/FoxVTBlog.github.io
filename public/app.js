@@ -126,6 +126,11 @@ if (!SUPABASE_CONFIGURED) {
             (viewedProfileId ? "Perfil" : userDisplayName());
         byId("profile-username").textContent =
             profile?.username ? "@" + profile.username : "";
+        const roleBadge = byId("profile-role-badge");
+        roleBadge.hidden = !profile?.site_role;
+        roleBadge.textContent = profile?.site_role === "owner"
+            ? "OWNER"
+            : profile?.site_role === "admin" ? "ADMIN" : "";
         byId("profile-bio").textContent = profile?.bio || "";
         const profileCss = byId("profile-page").style;
         profileCss.fontFamily = fontFamilies[profile?.font] || fontFamilies.Arial;
@@ -377,13 +382,13 @@ if (!SUPABASE_CONFIGURED) {
         if (ids.length === 0) return new Map();
         const { data, error } = await supabase
             .from("profile_public")
-            .select("id, username, display_name, bio, photo_url, background_url, font")
+            .select("id, username, display_name, bio, photo_url, background_url, font, site_role")
             .in("id", ids);
         if (error) throw error;
         return new Map(data.map((profile) => [profile.id, profile]));
     }
 
-    function makeProfileLink(userId, name, photoUrl = "") {
+    function makeProfileLink(userId, name, photoUrl = "", siteRole = null) {
         const link = document.createElement("button");
         link.type = "button";
         link.className = "profile-link";
@@ -394,6 +399,12 @@ if (!SUPABASE_CONFIGURED) {
         const profileName = document.createElement("span");
         profileName.textContent = name || "Usuario";
         link.append(avatar, profileName);
+        if (siteRole) {
+            const badge = document.createElement("span");
+            badge.className = "role-badge";
+            badge.textContent = siteRole === "owner" ? "OWNER" : "ADMIN";
+            link.appendChild(badge);
+        }
         link.addEventListener("click", () => openPublicProfile(userId));
         return link;
     }
@@ -794,6 +805,37 @@ if (!SUPABASE_CONFIGURED) {
         window.location.hash = "profile/" + encodeURIComponent(userId);
     }
 
+    async function removePost(postId, status, button, refresh) {
+        if (!window.confirm("¿Eliminar esta publicación y sus archivos multimedia?")) return;
+        button.disabled = true;
+        status.textContent = "Eliminando publicación...";
+        try {
+            const { data: media, error: mediaError } = await supabase
+                .from("post_media")
+                .select("file_path")
+                .eq("post_id", postId);
+            if (mediaError) throw mediaError;
+            if (media.length) {
+                const { error: storageError } = await supabase.storage
+                    .from("post-media")
+                    .remove(media.map((item) => item.file_path));
+                if (storageError) throw storageError;
+            }
+            const { error } = await supabase.from("posts").delete().eq("id", postId);
+            if (error) throw error;
+            status.textContent = "Publicación eliminada.";
+            try {
+                await refresh();
+            } catch (error) {
+                status.textContent =
+                    "Publicación eliminada, pero no se pudo actualizar la vista: " + error.message;
+            }
+        } catch (error) {
+            status.textContent = "No se pudo eliminar la publicación: " + error.message;
+            button.disabled = false;
+        }
+    }
+
     async function loadProfileActivity(userId) {
         const postsContainer = byId("profile-posts");
         const commentsContainer = byId("profile-comments");
@@ -881,6 +923,14 @@ if (!SUPABASE_CONFIGURED) {
             date.textContent = formatDate(post.created_at);
             item.append(heading, body, date);
             await renderPostMedia(item, profileMediaByPost.get(post.id) || []);
+            if (isSiteAdmin) {
+                const removeButton = document.createElement("button");
+                removeButton.type = "button";
+                removeButton.textContent = "Eliminar publicación";
+                removeButton.addEventListener("click", () =>
+                    removePost(post.id, status, removeButton, () => loadProfileActivity(userId)));
+                item.appendChild(removeButton);
+            }
             postsContainer.appendChild(item);
         }
 
@@ -906,6 +956,27 @@ if (!SUPABASE_CONFIGURED) {
             if (entry.kind === "featured-comment") {
                 heading.textContent = "Comentó en la publicación principal de FoxKira64";
                 item.append(heading, body, date);
+                if (isSiteAdmin) {
+                    const removeButton = document.createElement("button");
+                    removeButton.type = "button";
+                    removeButton.textContent = "Eliminar comentario";
+                    removeButton.addEventListener("click", async () => {
+                        if (!window.confirm("¿Eliminar este comentario?")) return;
+                        removeButton.disabled = true;
+                        status.textContent = "Eliminando comentario...";
+                        try {
+                            const { error } = await supabase.from("featured_comments")
+                                .delete().eq("id", entry.id);
+                            if (error) throw error;
+                            status.textContent = "Comentario eliminado.";
+                            await loadProfileActivity(userId);
+                        } catch (error) {
+                            status.textContent = "No se pudo eliminar el comentario: " + error.message;
+                            removeButton.disabled = false;
+                        }
+                    });
+                    item.appendChild(removeButton);
+                }
                 commentsContainer.appendChild(item);
                 return;
             }
@@ -917,6 +988,27 @@ if (!SUPABASE_CONFIGURED) {
                 item.append(heading, context, body, date);
             } else {
                 item.append(heading, body, date);
+            }
+            if (isSiteAdmin) {
+                const removeButton = document.createElement("button");
+                removeButton.type = "button";
+                removeButton.textContent = "Eliminar comentario";
+                removeButton.addEventListener("click", async () => {
+                    if (!window.confirm("¿Eliminar este comentario?")) return;
+                    removeButton.disabled = true;
+                    status.textContent = "Eliminando comentario...";
+                    try {
+                        const { error } = await supabase.from("post_comments")
+                            .delete().eq("id", entry.id);
+                        if (error) throw error;
+                        status.textContent = "Comentario eliminado.";
+                        await loadProfileActivity(userId);
+                    } catch (error) {
+                        status.textContent = "No se pudo eliminar el comentario: " + error.message;
+                        removeButton.disabled = false;
+                    }
+                });
+                item.appendChild(removeButton);
             }
             commentsContainer.appendChild(item);
         });
@@ -935,7 +1027,7 @@ if (!SUPABASE_CONFIGURED) {
             const caption = document.createElement("figcaption");
             caption.textContent = media.caption || formatDate(media.created_at);
             item.append(image, caption);
-            if (currentUser?.id === userId) {
+            if (currentUser?.id === userId || isSiteAdmin) {
                 const removeButton = document.createElement("button");
                 removeButton.type = "button";
                 removeButton.textContent = "Eliminar";
@@ -1085,7 +1177,7 @@ if (!SUPABASE_CONFIGURED) {
         if (route !== "home") window.history.replaceState({}, "", "#home");
     }
 
-    function renderComments(container, comments, names) {
+    function renderComments(container, comments, names, table) {
         container.textContent = "";
         if (comments.length === 0) {
             container.textContent = "Aún no hay comentarios.";
@@ -1101,10 +1193,38 @@ if (!SUPABASE_CONFIGURED) {
             const details = document.createElement("small");
             const author = names.get(comment.author_id);
             details.append(
-                makeProfileLink(comment.author_id, profileDisplayName(author), author?.photo_url),
+                makeProfileLink(
+                    comment.author_id,
+                    profileDisplayName(author),
+                    author?.photo_url,
+                    author?.site_role,
+                ),
                 document.createTextNode(" · " + formatDate(comment.created_at)),
             );
             item.append(body, details);
+            if (isSiteAdmin) {
+                const status = document.createElement("p");
+                status.className = "status";
+                const removeButton = document.createElement("button");
+                removeButton.type = "button";
+                removeButton.textContent = "Eliminar comentario";
+                removeButton.addEventListener("click", async () => {
+                    if (!window.confirm("¿Eliminar este comentario?")) return;
+                    removeButton.disabled = true;
+                    status.textContent = "Eliminando comentario...";
+                    try {
+                        const { error } = await supabase.from(table)
+                            .delete().eq("id", comment.id);
+                        if (error) throw error;
+                        status.textContent = "Comentario eliminado.";
+                        await (table === "featured_comments" ? loadFeatured() : loadWall());
+                    } catch (error) {
+                        status.textContent = "No se pudo eliminar el comentario: " + error.message;
+                        removeButton.disabled = false;
+                    }
+                });
+                item.append(removeButton, status);
+            }
             container.appendChild(item);
         });
     }
@@ -1176,13 +1296,13 @@ if (!SUPABASE_CONFIGURED) {
 
         const { data: comments, error: commentsError } = await supabase
             .from("featured_comments")
-            .select("id, author_id, body, visibility, created_at")
+            .select("id, author_id, body, created_at")
             .eq("featured_id", "main")
             .order("created_at", { ascending: false })
             .limit(200);
         if (commentsError) throw commentsError;
         const names = await loadProfiles(comments.map((comment) => comment.author_id));
-        renderComments(byId("featured-comments"), comments, names);
+        renderComments(byId("featured-comments"), comments, names, "featured_comments");
         byId("featured-comment-body").disabled = !currentUser;
         byId("send-featured-comment").disabled = !currentUser;
     }
@@ -1190,7 +1310,7 @@ if (!SUPABASE_CONFIGURED) {
     async function loadWall() {
         const { data: posts, error: postsError } = await supabase
             .from("posts")
-            .select("id, author_id, body, created_at")
+            .select("id, author_id, body, visibility, created_at")
             .order("created_at", { ascending: false })
             .limit(50);
         if (postsError) throw postsError;
@@ -1249,6 +1369,7 @@ if (!SUPABASE_CONFIGURED) {
                     post.author_id,
                     profileDisplayName(names.get(post.author_id)),
                     names.get(post.author_id)?.photo_url,
+                    names.get(post.author_id)?.site_role,
                 ),
             );
             const body = document.createElement("p");
@@ -1262,7 +1383,12 @@ if (!SUPABASE_CONFIGURED) {
                 ? " · Solo amistades"
                 : " · Público";
             const commentsContainer = document.createElement("div");
-            renderComments(commentsContainer, commentsByPost.get(post.id) || [], names);
+            renderComments(
+                commentsContainer,
+                commentsByPost.get(post.id) || [],
+                names,
+                "post_comments",
+            );
             await renderPostMedia(article, mediaByPost.get(post.id) || []);
 
             const { form, status } = makeCommentForm("post_comments", (commentBody) => ({
@@ -1271,6 +1397,17 @@ if (!SUPABASE_CONFIGURED) {
                 body: commentBody,
             }));
             article.append(heading, body, date, visibility, commentsContainer, status, form);
+            if (isSiteAdmin) {
+                const removeButton = document.createElement("button");
+                removeButton.type = "button";
+                removeButton.textContent = "Eliminar publicación";
+                removeButton.addEventListener("click", () =>
+                    removePost(post.id, status, removeButton, async () => {
+                        await loadWall();
+                        if (viewedProfileId) await loadProfileActivity(viewedProfileId);
+                    }));
+                article.appendChild(removeButton);
+            }
             container.appendChild(article);
         }
     }
