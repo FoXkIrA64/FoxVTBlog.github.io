@@ -32,7 +32,7 @@ export default {
 
     const authorizeUrl = new URL("https://accounts.spotify.com/authorize");
     authorizeUrl.search = new URLSearchParams({
-      client_id: Deno.env.get("SPOTIFY_CLIENT_ID")!,
+      client_id: Deno.env.get("20daf34ee6fa4d779de8aaec34293e97")!,
       response_type: "code",
       redirect_uri: Deno.env.get("SPOTIFY_REDIRECT_URI")!,
       scope: "user-read-currently-playing",
