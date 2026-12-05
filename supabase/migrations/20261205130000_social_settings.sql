@@ -282,13 +282,6 @@ create policy "Users read media only for visible posts"
     )
   );
 
-create policy "Users delete their own post media"
-  on storage.objects for delete to authenticated
-  using (
-    bucket_id = 'post-media'
-    and (storage.foldername(name))[1] = (select auth.uid())::text
-  );
-
 alter publication supabase_realtime add table
   public.follows,
   public.user_settings,
