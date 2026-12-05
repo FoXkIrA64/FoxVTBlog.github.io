@@ -27,6 +27,7 @@ if (!SUPABASE_CONFIGURED) {
     const supabase = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY);
     let currentUser = null;
     let currentProfile = null;
+    let userSettings = null;
     let currentBirthDate = null;
     let currentSpotifyProfile = null;
     let viewedProfile = null;
@@ -77,6 +78,43 @@ if (!SUPABASE_CONFIGURED) {
             image.removeAttribute("src");
             image.hidden = true;
         }
+    }
+
+    async function renderPostMedia(container, mediaItems) {
+        if (!mediaItems.length) return;
+        const grid = document.createElement("div");
+        grid.className = "post-media-grid";
+        const sortedMedia = [...mediaItems].sort(
+            (a, b) => (a.position || 0) - (b.position || 0),
+        );
+        const signedUrls = await Promise.all(sortedMedia.map(async (media) => {
+            const { data, error } = await supabase.storage
+                .from("post-media")
+                .createSignedUrl(media.file_path, 3600);
+            if (error) throw error;
+            return data.signedUrl;
+        }));
+        sortedMedia.forEach((media, index) => {
+            const url = signedUrls[index];
+            let element;
+            if (media.media_type === "video") {
+                element = document.createElement("video");
+                element.controls = true;
+                element.preload = "metadata";
+            } else {
+                element = document.createElement("img");
+                element.alt = "Imagen de la publicación";
+            }
+            const safeUrl = safeHttpsUrl(url);
+            if (safeUrl) {
+                element.src = safeUrl;
+                element.hidden = false;
+            } else {
+                element.hidden = true;
+            }
+            grid.appendChild(element);
+        });
+        container.appendChild(grid);
     }
 
     function renderProfile() {
@@ -289,6 +327,8 @@ if (!SUPABASE_CONFIGURED) {
             currentSpotifyProfile = null;
             profileComplete = false;
             byId("post-body").disabled = true;
+            byId("post-media-files").disabled = true;
+            byId("post-visibility").disabled = true;
             byId("publish-post").disabled = true;
             byId("featured-comment-body").disabled = true;
             byId("send-featured-comment").disabled = true;
@@ -318,6 +358,8 @@ if (!SUPABASE_CONFIGURED) {
             currentBirthDate <= byId("profile-birth-date-input").max,
         );
         byId("post-body").disabled = !profileComplete;
+        byId("post-media-files").disabled = !profileComplete;
+        byId("post-visibility").disabled = !profileComplete;
         byId("publish-post").disabled = !profileComplete;
         byId("featured-comment-body").disabled = !profileComplete;
         byId("send-featured-comment").disabled = !profileComplete;
@@ -356,6 +398,398 @@ if (!SUPABASE_CONFIGURED) {
         return link;
     }
 
+    function setOptionsView(name) {
+        const views = ["relations", "notifications", "settings", "policy"];
+        views.forEach((view) => {
+            byId(`options-${view}`).hidden = view !== name;
+            byId(`menu-${view}`).setAttribute("aria-pressed", String(view === name));
+        });
+        if (name === "relations") {
+            loadRelationships().catch((error) => {
+                byId("relationship-summary").textContent =
+                    "No se pudieron cargar las relaciones: " + error.message;
+            });
+        }
+        if (name === "notifications") loadNotifications();
+    }
+
+    for (const [buttonId, view] of [
+        ["menu-relations", "relations"],
+        ["menu-notifications", "notifications"],
+        ["menu-settings", "settings"],
+        ["menu-policy", "policy"],
+    ]) {
+        byId(buttonId).addEventListener("click", () => setOptionsView(view));
+    }
+    byId("options-menu").addEventListener("toggle", () => {
+        if (!byId("options-menu").open || !currentUser) return;
+        loadRelationships().catch((error) => {
+            byId("relationship-summary").textContent =
+                "No se pudieron cargar las relaciones: " + error.message;
+        });
+        refreshNotificationBadge().catch((error) => {
+            byId("notifications-status").textContent =
+                "No se pudo consultar el aviso de notificaciones: " + error.message;
+        });
+    });
+
+    async function loadUserSettings() {
+        if (!currentUser) return;
+        const { data: settings, error } = await supabase.from("user_settings")
+            .select("*")
+            .eq("user_id", currentUser.id)
+            .maybeSingle();
+        if (error) throw error;
+        if (settings) {
+            userSettings = settings;
+        } else {
+            const { data, error: insertError } = await supabase.from("user_settings")
+                .insert({ user_id: currentUser.id })
+                .select("*")
+                .single();
+            if (insertError) throw insertError;
+            userSettings = data;
+        }
+        byId("default-post-visibility").value =
+            userSettings.default_post_visibility || "public";
+        byId("post-visibility").value =
+            userSettings.default_post_visibility || "public";
+        byId("notify-followers").checked = userSettings.notify_followers;
+        byId("notify-friends").checked = userSettings.notify_friends;
+        byId("notify-friend-posts").checked = userSettings.notify_friend_posts;
+    }
+
+    function renderRelationshipList(container, userIds, profiles, emptyMessage) {
+        container.textContent = "";
+        if (!userIds.length) {
+            container.textContent = emptyMessage;
+            return;
+        }
+        userIds.forEach((userId) => {
+            const profile = profiles.get(userId);
+            const entry = document.createElement("div");
+            entry.className = "relationship-entry";
+            entry.appendChild(makeProfileLink(
+                userId,
+                profileDisplayName(profile),
+                profile?.photo_url,
+            ));
+            container.appendChild(entry);
+        });
+    }
+
+    async function loadRelationships() {
+        if (!currentUser) return;
+        const [followingResult, followersResult] = await Promise.all([
+            supabase.from("follows")
+                .select("followed_id")
+                .eq("follower_id", currentUser.id)
+                .order("created_at", { ascending: false })
+                .limit(500),
+            supabase.from("follows")
+                .select("follower_id")
+                .eq("followed_id", currentUser.id)
+                .order("created_at", { ascending: false })
+                .limit(500),
+        ]);
+        if (followingResult.error) throw followingResult.error;
+        if (followersResult.error) throw followersResult.error;
+        const followingIds = followingResult.data.map((row) => row.followed_id);
+        const followerIds = followersResult.data.map((row) => row.follower_id);
+        const followerSet = new Set(followerIds);
+        const friendIds = followingIds.filter((id) => followerSet.has(id));
+        const profiles = await loadProfiles([...followingIds, ...followerIds]);
+        byId("relationship-summary").textContent =
+            `${friendIds.length} amistades · ${followingIds.length} siguiendo · ${followerIds.length} seguidores`;
+        renderRelationshipList(
+            byId("friends-list"), friendIds, profiles, "Todavía no tienes amistades.",
+        );
+        renderRelationshipList(
+            byId("following-list"), followingIds, profiles, "Aún no sigues a nadie.",
+        );
+        renderRelationshipList(
+            byId("followers-list"), followerIds, profiles, "Todavía no tienes seguidores.",
+        );
+    }
+
+    async function refreshFollowButton(targetId) {
+        const button = byId("follow-profile");
+        const isOwnProfile = currentUser?.id === targetId;
+        button.hidden = !currentUser || isOwnProfile;
+        byId("follow-status").textContent = "";
+        if (button.hidden) return;
+        const [followingResult, followedByResult] = await Promise.all([
+            supabase.from("follows").select("follower_id")
+                .eq("follower_id", currentUser.id)
+                .eq("followed_id", targetId).maybeSingle(),
+            supabase.from("follows").select("follower_id")
+                .eq("follower_id", targetId)
+                .eq("followed_id", currentUser.id).maybeSingle(),
+        ]);
+        if (followingResult.error) throw followingResult.error;
+        if (followedByResult.error) throw followedByResult.error;
+        const following = Boolean(followingResult.data);
+        const mutual = following && Boolean(followedByResult.data);
+        button.dataset.following = String(following);
+        button.textContent = mutual ? "Amistad · Dejar de seguir"
+            : following ? "Dejar de seguir"
+            : "Seguir";
+    }
+
+    async function toggleFollow(targetId, shouldFollow, status = byId("user-search-status")) {
+        if (!currentUser || currentUser.id === targetId) return false;
+        try {
+            if (shouldFollow) {
+                const { error } = await supabase.from("follows").upsert({
+                    follower_id: currentUser.id,
+                    followed_id: targetId,
+                }, {
+                    onConflict: "follower_id,followed_id",
+                    ignoreDuplicates: true,
+                });
+                if (error) throw error;
+            } else {
+                const { error } = await supabase.from("follows")
+                    .delete()
+                    .eq("follower_id", currentUser.id)
+                    .eq("followed_id", targetId);
+                if (error) throw error;
+            }
+        } catch (error) {
+            status.textContent = "No se pudo actualizar el seguimiento: " + error.message;
+            return false;
+        }
+        status.textContent = shouldFollow
+            ? "Ahora sigues a esta persona."
+            : "Dejaste de seguir a esta persona.";
+        try {
+            await Promise.all([loadRelationships(), refreshNotificationBadge()]);
+            if (viewedProfileId === targetId) {
+                await refreshFollowButton(targetId);
+            }
+            if (!byId("options-notifications").hidden) await loadNotifications();
+        } catch (error) {
+            status.textContent += " No se pudieron actualizar todos los datos: " + error.message;
+        }
+        return true;
+    }
+
+    byId("follow-profile").addEventListener("click", async () => {
+        const button = byId("follow-profile");
+        button.disabled = true;
+        await toggleFollow(
+            viewedProfileId,
+            button.dataset.following !== "true",
+            byId("follow-status"),
+        );
+        button.disabled = false;
+    });
+
+    byId("user-search-form").addEventListener("submit", async (event) => {
+        event.preventDefault();
+        const query = byId("user-search").value.trim().toLowerCase();
+        const status = byId("user-search-status");
+        const results = byId("user-search-results");
+        results.textContent = "";
+        if (!/^[a-z0-9_]{2,24}$/.test(query)) {
+            status.textContent = "Escribe al menos 2 caracteres válidos del nombre de usuario.";
+            return;
+        }
+        status.textContent = "Buscando...";
+        try {
+            const { data, error } = await supabase.from("profile_public")
+                .select("id, username, display_name, photo_url")
+                .ilike("username", `${query.replace(/[\\%_]/g, "\\$&")}%`)
+                .neq("id", currentUser.id)
+                .order("username")
+                .limit(10);
+            if (error) throw error;
+            if (!data.length) {
+                status.textContent = "No se encontraron perfiles.";
+                return;
+            }
+            status.textContent = "Resultados:";
+            const relationResult = await supabase.from("follows")
+                .select("followed_id")
+                .eq("follower_id", currentUser.id)
+                .in("followed_id", data.map((profile) => profile.id));
+            if (relationResult.error) throw relationResult.error;
+            const followedIds = new Set(
+                relationResult.data.map((relation) => relation.followed_id),
+            );
+            data.forEach((profile) => {
+                const entry = document.createElement("div");
+                entry.className = "relationship-entry";
+                entry.appendChild(makeProfileLink(
+                    profile.id,
+                    profileDisplayName(profile),
+                    profile.photo_url,
+                ));
+                const followButton = document.createElement("button");
+                followButton.type = "button";
+                followButton.textContent = followedIds.has(profile.id)
+                    ? "Dejar de seguir"
+                    : "Seguir";
+                followButton.addEventListener("click", async () => {
+                    followButton.disabled = true;
+                    const shouldFollow = !followedIds.has(profile.id);
+                    const updated = await toggleFollow(profile.id, shouldFollow, status);
+                    if (updated) {
+                        if (shouldFollow) followedIds.add(profile.id);
+                        else followedIds.delete(profile.id);
+                        followButton.textContent = shouldFollow
+                            ? "Dejar de seguir"
+                            : "Seguir";
+                    }
+                    followButton.disabled = false;
+                });
+                entry.appendChild(followButton);
+                results.appendChild(entry);
+            });
+        } catch (error) {
+            status.textContent = "No se pudo buscar: " + error.message;
+        }
+    });
+
+    async function refreshNotificationBadge() {
+        if (!currentUser) return;
+        const { count, error } = await supabase.from("notifications")
+            .select("id", { count: "exact", head: true })
+            .is("read_at", null);
+        if (error) throw error;
+        const badge = byId("notification-count");
+        badge.hidden = !count;
+        badge.textContent = count > 99 ? "99+" : String(count || 0);
+    }
+
+    async function loadNotifications() {
+        if (!currentUser) return;
+        const status = byId("notifications-status");
+        const container = byId("notifications-list");
+        status.textContent = "Cargando notificaciones...";
+        container.textContent = "";
+        try {
+            const { data: notifications, error } = await supabase.from("notifications")
+                .select("id, actor_id, kind, post_id, created_at, read_at")
+                .order("created_at", { ascending: false })
+                .limit(100);
+            if (error) throw error;
+            const profiles = await loadProfiles(
+                notifications.map((notification) => notification.actor_id),
+            );
+            status.textContent = "";
+            if (!notifications.length) {
+                status.textContent = "No tienes notificaciones.";
+                return;
+            }
+            notifications.forEach((notification) => {
+                const entry = document.createElement("article");
+                entry.className = "notification-entry" +
+                    (notification.read_at ? "" : " unread");
+                const actor = profiles.get(notification.actor_id);
+                const message = notification.kind === "new_follower"
+                    ? "empezó a seguirte."
+                    : notification.kind === "new_friend"
+                    ? "Ahora son amistades."
+                    : "publicó una nueva publicación.";
+                const text = document.createElement("p");
+                text.append(
+                    makeProfileLink(
+                        notification.actor_id,
+                        profileDisplayName(actor),
+                        actor?.photo_url,
+                    ),
+                    document.createTextNode(" " + message),
+                );
+                const date = document.createElement("small");
+                date.textContent = formatDate(notification.created_at);
+                entry.append(text, date);
+                if (notification.kind === "friend_post") {
+                    const viewPost = document.createElement("button");
+                    viewPost.type = "button";
+                    viewPost.textContent = "Ver muro";
+                    viewPost.addEventListener("click", () => {
+                        byId("options-menu").open = false;
+                        window.location.hash = "home";
+                    });
+                    entry.appendChild(viewPost);
+                }
+                if (!notification.read_at) {
+                    const markRead = document.createElement("button");
+                    markRead.type = "button";
+                    markRead.textContent = "Marcar leída";
+                    markRead.addEventListener("click", async () => {
+                        markRead.disabled = true;
+                        const { error: updateError } = await supabase
+                            .from("notifications")
+                            .update({ read_at: new Date().toISOString() })
+                            .eq("id", notification.id);
+                        if (updateError) {
+                            markRead.disabled = false;
+                            status.textContent =
+                                "No se pudo marcar como leída: " + updateError.message;
+                            return;
+                        }
+                        await loadNotifications();
+                        await refreshNotificationBadge();
+                    });
+                    entry.appendChild(markRead);
+                }
+                container.appendChild(entry);
+            });
+        } catch (error) {
+            status.textContent = "No se pudieron cargar las notificaciones: " + error.message;
+        }
+    }
+
+    byId("mark-notifications-read").addEventListener("click", async () => {
+        const { error } = await supabase.from("notifications")
+            .update({ read_at: new Date().toISOString() })
+            .is("read_at", null);
+        if (error) {
+            byId("notifications-status").textContent =
+                "No se pudieron marcar como leídas: " + error.message;
+            return;
+        }
+        await Promise.all([loadNotifications(), refreshNotificationBadge()]);
+    });
+
+    byId("settings-form").addEventListener("submit", async (event) => {
+        event.preventDefault();
+        if (!currentUser) return;
+        const button = byId("save-settings");
+        button.disabled = true;
+        byId("settings-status").textContent = "Guardando...";
+        const updates = {
+            default_post_visibility: byId("default-post-visibility").value,
+            notify_followers: byId("notify-followers").checked,
+            notify_friends: byId("notify-friends").checked,
+            notify_friend_posts: byId("notify-friend-posts").checked,
+            updated_at: new Date().toISOString(),
+        };
+        try {
+            const { data, error } = await supabase.from("user_settings")
+                .update(updates)
+                .eq("user_id", currentUser.id)
+                .select("*")
+                .single();
+            if (error) throw error;
+            userSettings = data;
+            byId("post-visibility").value = userSettings.default_post_visibility;
+            byId("settings-status").textContent = "Configuración guardada.";
+        } catch (error) {
+            byId("settings-status").textContent =
+                "No se pudo guardar la configuración: " + error.message;
+        } finally {
+            button.disabled = false;
+        }
+    });
+
+    byId("options-my-profile").addEventListener("click", () => {
+        byId("options-menu").open = false;
+        if (currentUser) openPublicProfile(currentUser.id);
+    });
+
     async function openPublicProfile(userId) {
         window.location.hash = "profile/" + encodeURIComponent(userId);
     }
@@ -373,7 +807,7 @@ if (!SUPABASE_CONFIGURED) {
 
         const [postsResult, commentsResult, featuredCommentsResult, mediaResult] = await Promise.all([
             supabase.from("posts")
-                .select("id, body, created_at")
+                .select("id, body, visibility, created_at")
                 .eq("author_id", userId)
                 .order("created_at", { ascending: false })
                 .limit(100),
@@ -410,23 +844,45 @@ if (!SUPABASE_CONFIGURED) {
             parentPosts = data;
         }
         const postBodies = new Map(parentPosts.map((post) => [post.id, post.body]));
+        let profilePostMedia = [];
+        const profilePostIds = postsResult.data.map((post) => post.id);
+        if (profilePostIds.length) {
+            const { data, error } = await supabase
+                .from("post_media")
+                .select("post_id, file_path, media_type, position")
+                .in("post_id", profilePostIds)
+                .order("position", { ascending: true });
+            if (error) throw error;
+            profilePostMedia = data;
+        }
+        const profileMediaByPost = new Map();
+        profilePostMedia.forEach((media) => {
+            if (!profileMediaByPost.has(media.post_id)) {
+                profileMediaByPost.set(media.post_id, []);
+            }
+            profileMediaByPost.get(media.post_id).push(media);
+        });
         status.textContent = "";
         if (postsResult.data.length === 0) {
-            postsContainer.textContent = "Aún no hay publicaciones.";
+            postsContainer.textContent =
+                "No hay publicaciones públicas o visibles para ti.";
         }
-        postsResult.data.forEach((post) => {
+        for (const post of postsResult.data) {
             const item = document.createElement("article");
             item.className = "profile-activity-item";
             const heading = document.createElement("h3");
             const body = document.createElement("p");
             const date = document.createElement("small");
-            heading.textContent = "Publicó";
+            heading.textContent = post.visibility === "friends"
+                ? "Publicó solo para sus amistades"
+                : "Publicó";
             body.className = "post-body";
-            body.textContent = post.body;
+            body.textContent = post.body || "Publicación multimedia";
             date.textContent = formatDate(post.created_at);
             item.append(heading, body, date);
+            await renderPostMedia(item, profileMediaByPost.get(post.id) || []);
             postsContainer.appendChild(item);
-        });
+        }
 
         const commentEntries = [
             ...comments.map((comment) => ({ ...comment, kind: "comment" })),
@@ -541,6 +997,7 @@ if (!SUPABASE_CONFIGURED) {
             viewedProfile = profileResult.data;
             viewedSpotifyProfile = spotifyResult.data;
             renderProfile();
+            await refreshFollowButton(requestedId);
             if (currentUser?.id === requestedId) fillProfileForm();
             await loadProfileActivity(requestedId);
         } catch (error) {
@@ -585,6 +1042,7 @@ if (!SUPABASE_CONFIGURED) {
         pageIds.forEach((id) => { byId(id).hidden = true; });
         const nav = byId("main-nav");
         nav.hidden = !currentUser || !profileComplete;
+        byId("options-menu").hidden = !currentUser || !profileComplete;
         if (!currentUser) {
             if (byId("profile-editor-dialog").open) {
                 byId("profile-editor-dialog").close();
@@ -718,7 +1176,7 @@ if (!SUPABASE_CONFIGURED) {
 
         const { data: comments, error: commentsError } = await supabase
             .from("featured_comments")
-            .select("id, author_id, body, created_at")
+            .select("id, author_id, body, visibility, created_at")
             .eq("featured_id", "main")
             .order("created_at", { ascending: false })
             .limit(200);
@@ -739,15 +1197,25 @@ if (!SUPABASE_CONFIGURED) {
 
         const postIds = posts.map((post) => post.id);
         let comments = [];
+        let postMedia = [];
         if (postIds.length) {
-            const { data, error } = await supabase
-                .from("post_comments")
-                .select("id, post_id, author_id, body, created_at")
-                .in("post_id", postIds)
-                .order("created_at", { ascending: false })
-                .limit(1000);
-            if (error) throw error;
-            comments = data;
+            const [commentsResult, mediaResult] = await Promise.all([
+                supabase
+                    .from("post_comments")
+                    .select("id, post_id, author_id, body, created_at")
+                    .in("post_id", postIds)
+                    .order("created_at", { ascending: false })
+                    .limit(1000),
+                supabase
+                    .from("post_media")
+                    .select("post_id, file_path, media_type, position")
+                    .in("post_id", postIds)
+                    .order("position", { ascending: true }),
+            ]);
+            if (commentsResult.error) throw commentsResult.error;
+            if (mediaResult.error) throw mediaResult.error;
+            comments = commentsResult.data;
+            postMedia = mediaResult.data;
         }
 
         const names = await loadProfiles([
@@ -759,15 +1227,20 @@ if (!SUPABASE_CONFIGURED) {
             if (!commentsByPost.has(comment.post_id)) commentsByPost.set(comment.post_id, []);
             commentsByPost.get(comment.post_id).push(comment);
         });
+        const mediaByPost = new Map();
+        postMedia.forEach((media) => {
+            if (!mediaByPost.has(media.post_id)) mediaByPost.set(media.post_id, []);
+            mediaByPost.get(media.post_id).push(media);
+        });
 
         const container = byId("posts");
         container.textContent = "";
         if (posts.length === 0) {
-            container.textContent = "Aún no hay publicaciones en el muro.";
+            container.textContent = "No hay publicaciones públicas o visibles para ti.";
             return;
         }
 
-        posts.forEach((post) => {
+        for (const post of posts) {
             const article = document.createElement("article");
             article.className = "post";
             const heading = document.createElement("h3");
@@ -783,17 +1256,23 @@ if (!SUPABASE_CONFIGURED) {
             body.textContent = post.body;
             const date = document.createElement("small");
             date.textContent = formatDate(post.created_at);
+            const visibility = document.createElement("small");
+            visibility.className = "post-visibility-label";
+            visibility.textContent = post.visibility === "friends"
+                ? " · Solo amistades"
+                : " · Público";
             const commentsContainer = document.createElement("div");
             renderComments(commentsContainer, commentsByPost.get(post.id) || [], names);
+            await renderPostMedia(article, mediaByPost.get(post.id) || []);
 
             const { form, status } = makeCommentForm("post_comments", (commentBody) => ({
                 post_id: post.id,
                 author_id: currentUser.id,
                 body: commentBody,
             }));
-            article.append(heading, body, date, commentsContainer, status, form);
+            article.append(heading, body, date, visibility, commentsContainer, status, form);
             container.appendChild(article);
-        });
+        }
     }
 
     async function uploadProfileImage(file, kind) {
@@ -836,6 +1315,41 @@ if (!SUPABASE_CONFIGURED) {
         });
         if (error) throw error;
         return path;
+    }
+
+    async function uploadPostMedia(postId, file, position) {
+        const imageTypes = {
+            "image/jpeg": "jpg",
+            "image/png": "png",
+            "image/webp": "webp",
+            "image/gif": "gif",
+        };
+        const videoTypes = {
+            "video/mp4": "mp4",
+            "video/webm": "webm",
+            "video/quicktime": "mov",
+        };
+        const extension = imageTypes[file.type] || videoTypes[file.type];
+        if (!extension) {
+            throw new Error("Selecciona imágenes JPEG, PNG, WebP, GIF o videos MP4, WebM o MOV.");
+        }
+        if ((imageTypes[file.type] && file.size > 10 * 1024 * 1024) ||
+            (videoTypes[file.type] && file.size > 50 * 1024 * 1024)) {
+            throw new Error("Las imágenes deben pesar hasta 10 MB y los videos hasta 50 MB.");
+        }
+
+        const path =
+            `${currentUser.id}/posts/${postId}/${crypto.randomUUID()}.${extension}`;
+        const { error } = await supabase.storage.from("post-media").upload(path, file, {
+            contentType: file.type,
+            upsert: false,
+        });
+        if (error) throw error;
+        return {
+            file_path: path,
+            media_type: videoTypes[file.type] ? "video" : "image",
+            position,
+        };
     }
 
     async function refreshSpotify() {
@@ -908,10 +1422,14 @@ if (!SUPABASE_CONFIGURED) {
         byId("login-github").hidden = Boolean(user);
         byId("logout").hidden = !user;
         byId("post-body").disabled = !user;
+        byId("post-media-files").disabled = !user;
+        byId("post-visibility").disabled = !user;
         byId("publish-post").disabled = !user;
         byId("featured-comment-body").disabled = !user;
         byId("send-featured-comment").disabled = !user;
         byId("media-upload-form").hidden = !user;
+        byId("follow-profile").hidden = true;
+        byId("options-menu").open = false;
 
         if (user) {
             byId("greeting").textContent =
@@ -940,6 +1458,10 @@ if (!SUPABASE_CONFIGURED) {
                 loadProfile().catch((error) => {
                     profileStatus.textContent = "No se pudo cargar el perfil: " + error.message;
                 }),
+                loadUserSettings().catch((error) => {
+                    byId("settings-status").textContent =
+                        "No se pudo cargar la configuración: " + error.message;
+                }),
                 loadFeatured().catch((error) => {
                     featuredStatus.textContent = "No se pudo cargar la publicación principal: " + error.message;
                 }),
@@ -948,6 +1470,14 @@ if (!SUPABASE_CONFIGURED) {
                 }),
             ]);
             fillProfileForm();
+            await refreshNotificationBadge().catch((error) => {
+                byId("notifications-status").textContent =
+                    "No se pudo consultar el aviso de notificaciones: " + error.message;
+            });
+            await loadRelationships().catch((error) => {
+                byId("relationship-summary").textContent =
+                    "No se pudieron cargar las relaciones: " + error.message;
+            });
         }
         renderRoute();
     }
@@ -1166,21 +1696,63 @@ if (!SUPABASE_CONFIGURED) {
     byId("post-form").addEventListener("submit", async (event) => {
         event.preventDefault();
         const body = byId("post-body").value.trim();
-        if (!currentUser || !body) return;
+        const files = [...byId("post-media-files").files];
+        if (!currentUser || (!body && files.length === 0)) return;
+        if (files.length > 4) {
+            wallStatus.textContent = "Puedes adjuntar hasta 4 archivos por publicación.";
+            return;
+        }
 
         const button = byId("publish-post");
         button.disabled = true;
+        let postId = null;
+        const uploadedPaths = [];
         try {
-            const { error } = await supabase.from("posts").insert({
+            const { data: post, error } = await supabase.from("posts").insert({
                 author_id: currentUser.id,
                 body,
-            });
+                visibility: byId("post-visibility").value,
+            }).select("id").single();
             if (error) throw error;
+            postId = post.id;
+
+            const mediaRows = [];
+            for (let position = 0; position < files.length; position++) {
+                const media = await uploadPostMedia(postId, files[position], position);
+                uploadedPaths.push(media.file_path);
+                mediaRows.push({
+                    post_id: postId,
+                    user_id: currentUser.id,
+                    ...media,
+                });
+            }
+            if (mediaRows.length) {
+                const { error: mediaError } = await supabase
+                    .from("post_media")
+                    .insert(mediaRows);
+                if (mediaError) throw mediaError;
+            }
+
             byId("post-body").value = "";
+            byId("post-media-files").value = "";
             wallStatus.textContent = "Publicación guardada.";
             await loadWall();
         } catch (error) {
-            wallStatus.textContent = "No se pudo publicar: " + error.message;
+            const cleanupErrors = [];
+            if (uploadedPaths.length) {
+                const { error: storageCleanupError } = await supabase.storage
+                    .from("post-media").remove(uploadedPaths);
+                if (storageCleanupError) cleanupErrors.push(storageCleanupError.message);
+            }
+            if (postId) {
+                const { error: postCleanupError } = await supabase.from("posts")
+                    .delete().eq("id", postId);
+                if (postCleanupError) cleanupErrors.push(postCleanupError.message);
+            }
+            wallStatus.textContent = "No se pudo publicar: " + error.message +
+                (cleanupErrors.length
+                    ? " No se pudo limpiar todo: " + cleanupErrors.join("; ")
+                    : "");
         } finally {
             button.disabled = !currentUser;
         }
@@ -1274,6 +1846,39 @@ if (!SUPABASE_CONFIGURED) {
                 scheduleRefresh("wall", loadWall);
                 if (viewedProfileId) {
                     scheduleRefresh("profile-activity", () => loadProfileActivity(viewedProfileId));
+                }
+            })
+        .on("postgres_changes", { event: "*", schema: "public", table: "post_media" },
+            () => {
+                scheduleRefresh("wall", loadWall);
+                if (viewedProfileId) {
+                    scheduleRefresh("profile-activity", () => loadProfileActivity(viewedProfileId));
+                }
+            })
+        .on("postgres_changes", { event: "*", schema: "public", table: "follows" },
+            () => {
+                if (!currentUser) return;
+                loadRelationships().catch((error) => {
+                    byId("relationship-summary").textContent =
+                        "No se pudieron cargar las relaciones: " + error.message;
+                });
+                if (viewedProfileId && viewedProfileId !== currentUser.id) {
+                    refreshFollowButton(viewedProfileId).catch((error) => {
+                        byId("follow-status").textContent =
+                            "No se pudo actualizar el seguimiento: " + error.message;
+                    });
+                }
+            })
+        .on("postgres_changes", { event: "*", schema: "public", table: "notifications" },
+            () => {
+                if (!currentUser) return;
+                refreshNotificationBadge().catch((error) => {
+                    byId("notifications-status").textContent =
+                        "No se pudo consultar el aviso de notificaciones: " + error.message;
+                });
+                if (byId("options-menu").open &&
+                    !byId("options-notifications").hidden) {
+                    loadNotifications();
                 }
             })
         .on("postgres_changes", { event: "*", schema: "public", table: "featured_comments" },
