@@ -28,7 +28,11 @@ if (!SUPABASE_CONFIGURED) {
     let currentUser = null;
     let currentProfile = null;
     let currentSpotifyProfile = null;
+    let viewedProfile = null;
+    let viewedSpotifyProfile = null;
+    let viewedProfileId = null;
     let isSiteAdmin = false;
+    let authFormMode = "signin";
     let handledUserId;
     let spotifyPollUserId = null;
     let spotifyPollTimer = null;
@@ -70,23 +74,44 @@ if (!SUPABASE_CONFIGURED) {
     }
 
     function renderProfile() {
-        const displayName = currentProfile?.display_name || userDisplayName();
-        byId("profile-name").textContent = currentUser
-            ? displayName
-            : "Inicia sesión para ver tu perfil";
-        byId("profile-bio").textContent =
-            currentProfile?.bio || (currentUser ? "Agrega una descripción a tu perfil." : "");
+        const profile = viewedProfileId ? viewedProfile : currentProfile;
+        const spotify = viewedProfileId ? viewedSpotifyProfile : currentSpotifyProfile;
+        const isOwnProfile = Boolean(currentUser && profile?.id === currentUser.id);
+        byId("profile-name").textContent =
+            profile?.display_name || (viewedProfileId ? "Perfil" : userDisplayName());
+        byId("profile-bio").textContent = profile?.bio || "";
         byId("profile-card").style.fontFamily =
-            fontFamilies[currentProfile?.font] || fontFamilies.Arial;
+            fontFamilies[profile?.font] || fontFamilies.Arial;
         setImage(
             byId("profile-avatar"),
-            currentProfile?.photo_url || currentUser?.user_metadata?.avatar_url,
+            profile?.photo_url || (isOwnProfile ? currentUser?.user_metadata?.avatar_url : ""),
         );
-        setImage(byId("profile-background"), currentProfile?.background_url);
+        byId("profile-avatar-button").hidden =
+            !profile?.photo_url && !(isOwnProfile && currentUser?.user_metadata?.avatar_url);
+        byId("profile-avatar-button").disabled = !isOwnProfile;
+        setImage(byId("profile-background"), profile?.background_url);
+
+        const details = byId("profile-details");
+        details.textContent = "";
+        const detailFields = [
+            ["Estudios", profile?.education],
+            ["Trabajo", profile?.work],
+            ["Fecha de nacimiento", profile?.birth_date
+                ? new Date(profile.birth_date + "T00:00:00").toLocaleDateString("es-MX")
+                : ""],
+            ["Género", profile?.gender],
+        ];
+        detailFields.filter(([, value]) => value).forEach(([label, value]) => {
+            const term = document.createElement("dt");
+            const description = document.createElement("dd");
+            term.textContent = label;
+            description.textContent = value;
+            details.append(term, description);
+        });
 
         const musicStatus = byId("music-status");
         const musicTrack = byId("music-track");
-        const track = currentSpotifyProfile?.now_playing;
+        const track = spotify?.now_playing;
         if (track) {
             musicStatus.textContent = track.isPlaying
                 ? "Escuchando ahora:"
@@ -102,30 +127,45 @@ if (!SUPABASE_CONFIGURED) {
                 musicTrack.replaceChildren(link);
             }
         } else {
-            musicStatus.textContent = currentSpotifyProfile?.connected
+            musicStatus.textContent = spotify?.connected
                 ? "Spotify conectado; no hay una canción reproduciéndose."
-                : "Conecta Spotify para mostrar lo que estás escuchando.";
+                : "";
             musicTrack.textContent = "";
         }
 
-        byId("profile-settings").hidden = !currentUser;
+        byId("profile-settings").hidden = !isOwnProfile;
         byId("spotify-connect").hidden =
-            !currentUser || Boolean(currentSpotifyProfile?.connected);
+            !isOwnProfile || Boolean(spotify?.connected);
         byId("spotify-refresh").hidden =
-            !currentUser || !currentSpotifyProfile?.connected;
+            !isOwnProfile || !spotify?.connected;
         byId("spotify-disconnect").hidden =
-            !currentUser || !currentSpotifyProfile?.connected;
+            !isOwnProfile || !spotify?.connected;
+
+        const ownPhoto = currentProfile?.photo_url || currentUser?.user_metadata?.avatar_url;
+        setImage(byId("nav-avatar"), ownPhoto);
+        byId("profile-nav-avatar").hidden = !currentUser || !ownPhoto;
     }
 
     function fillProfileForm() {
         byId("profile-name-input").value =
             currentProfile?.display_name || userDisplayName();
         byId("profile-bio-input").value = currentProfile?.bio || "";
+        byId("profile-education-input").value = currentProfile?.education || "";
+        byId("profile-work-input").value = currentProfile?.work || "";
+        byId("profile-birth-date-input").value = currentProfile?.birth_date || "";
+        byId("profile-gender-input").value = currentProfile?.gender || "";
         byId("avatar-url").value = currentProfile?.photo_url || "";
         byId("background-url").value = currentProfile?.background_url || "";
         byId("profile-font").value =
             fontFamilies[currentProfile?.font] ? currentProfile.font : "Arial";
     }
+
+    const today = new Date();
+    byId("profile-birth-date-input").max = [
+        today.getFullYear(),
+        String(today.getMonth() + 1).padStart(2, "0"),
+        String(today.getDate()).padStart(2, "0"),
+    ].join("-");
 
     async function ensureProfile(user) {
         const { data: existingProfile, error: readError } = await supabase
@@ -177,7 +217,12 @@ if (!SUPABASE_CONFIGURED) {
         if (spotifyResult.error) throw spotifyResult.error;
         currentProfile = profileResult.data;
         currentSpotifyProfile = spotifyResult.data;
-        renderProfile();
+        if (!viewedProfileId || viewedProfileId === currentUser.id) {
+            viewedProfile = currentProfile;
+            viewedSpotifyProfile = currentSpotifyProfile;
+            viewedProfileId = currentUser.id;
+            renderProfile();
+        }
         syncSpotifyPolling();
     }
 
@@ -192,56 +237,182 @@ if (!SUPABASE_CONFIGURED) {
         return new Map(data.map((profile) => [profile.id, profile]));
     }
 
-    function makeProfileLink(userId, name) {
+    function makeProfileLink(userId, name, photoUrl = "") {
         const link = document.createElement("button");
         link.type = "button";
         link.className = "profile-link";
-        link.textContent = name || "Usuario";
+        const avatar = document.createElement("img");
+        avatar.className = "profile-link-avatar";
+        avatar.alt = "";
+        setImage(avatar, photoUrl);
+        const profileName = document.createElement("span");
+        profileName.textContent = name || "Usuario";
+        link.append(avatar, profileName);
         link.addEventListener("click", () => openPublicProfile(userId));
         return link;
     }
 
     async function openPublicProfile(userId) {
+        window.location.hash = "profile/" + encodeURIComponent(userId);
+    }
+
+    async function loadProfileActivity(userId) {
+        const activity = byId("profile-activity");
+        const status = byId("profile-activity-status");
+        if (viewedProfileId !== userId) return;
+        activity.textContent = "";
+        status.textContent = "Cargando actividad...";
+
+        const [postsResult, commentsResult, featuredCommentsResult] = await Promise.all([
+            supabase.from("posts")
+                .select("id, body, created_at")
+                .eq("author_id", userId)
+                .order("created_at", { ascending: false })
+                .limit(100),
+            supabase.from("post_comments")
+                .select("id, post_id, body, created_at")
+                .eq("author_id", userId)
+                .order("created_at", { ascending: false })
+                .limit(200),
+            supabase.from("featured_comments")
+                .select("id, body, created_at")
+                .eq("author_id", userId)
+                .order("created_at", { ascending: false })
+                .limit(200),
+        ]);
+        if (postsResult.error) throw postsResult.error;
+        if (commentsResult.error) throw commentsResult.error;
+        if (featuredCommentsResult.error) throw featuredCommentsResult.error;
+        if (viewedProfileId !== userId) return;
+
+        const comments = commentsResult.data;
+        const commentedPostIds = [...new Set(comments.map((comment) => comment.post_id))];
+        let parentPosts = [];
+        if (commentedPostIds.length) {
+            const { data, error } = await supabase.from("posts")
+                .select("id, body")
+                .in("id", commentedPostIds);
+            if (error) throw error;
+            parentPosts = data;
+        }
+        const postBodies = new Map(parentPosts.map((post) => [post.id, post.body]));
+        const entries = [
+            ...postsResult.data.map((post) => ({ ...post, kind: "post" })),
+            ...comments.map((comment) => ({ ...comment, kind: "comment" })),
+            ...featuredCommentsResult.data.map((comment) => ({
+                ...comment,
+                kind: "featured-comment",
+            })),
+        ].sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+
+        status.textContent = "";
+        if (entries.length === 0) {
+            activity.textContent = "Aún no hay publicaciones ni comentarios.";
+            return;
+        }
+        entries.forEach((entry) => {
+            const item = document.createElement("article");
+            item.className = "profile-activity-item";
+            const heading = document.createElement("h3");
+            const body = document.createElement("p");
+            body.className = "post-body";
+            const date = document.createElement("small");
+            date.textContent = formatDate(entry.created_at);
+            if (entry.kind === "post") {
+                heading.textContent = "Publicó";
+                body.textContent = entry.body;
+            } else if (entry.kind === "featured-comment") {
+                heading.textContent = "Comentó en la publicación principal de FoxKira64";
+                body.textContent = entry.body;
+            } else {
+                heading.textContent = "Comentó en una publicación";
+                const parentBody = postBodies.get(entry.post_id);
+                if (parentBody) {
+                    const context = document.createElement("blockquote");
+                    context.textContent = parentBody;
+                    item.append(heading, context);
+                    body.textContent = entry.body;
+                    item.append(body, date);
+                    activity.appendChild(item);
+                    return;
+                }
+                body.textContent = entry.body;
+            }
+            item.append(heading, body, date);
+            activity.appendChild(item);
+        });
+    }
+
+    async function loadViewedProfile(userId) {
+        const requestedId = userId || currentUser?.id;
+        if (!requestedId) return;
+        const changedProfile = viewedProfileId !== requestedId;
+        viewedProfileId = requestedId;
+        if (changedProfile) {
+            viewedProfile = null;
+            viewedSpotifyProfile = null;
+            renderProfile();
+        }
+        byId("profile-status").textContent = "";
+        byId("profile-activity-status").textContent = "";
         try {
             const [profileResult, spotifyResult] = await Promise.all([
-                supabase.from("profiles").select("*").eq("id", userId).maybeSingle(),
+                supabase.from("profiles").select("*").eq("id", requestedId).maybeSingle(),
                 supabase.from("spotify_profiles")
                     .select("connected, now_playing")
-                    .eq("user_id", userId)
+                    .eq("user_id", requestedId)
                     .maybeSingle(),
             ]);
             if (profileResult.error) throw profileResult.error;
             if (spotifyResult.error) throw spotifyResult.error;
-            if (!profileResult.data) return;
-
-            const profile = profileResult.data;
-            const spotify = spotifyResult.data;
-            byId("public-profile-name").textContent = profile.display_name;
-            byId("public-profile-bio").textContent = profile.bio || "";
-            byId("public-profile-dialog").querySelector(".profile-card").style.fontFamily =
-                fontFamilies[profile.font] || fontFamilies.Arial;
-            setImage(byId("public-profile-avatar"), profile.photo_url);
-            setImage(byId("public-profile-background"), profile.background_url);
-
-            const track = spotify?.now_playing;
-            byId("public-music-status").textContent = track
-                ? (track.isPlaying ? "Escuchando ahora:" : "Última reproducción:")
-                : (spotify?.connected ? "Spotify conectado; sin reproducción activa." : "");
-            const trackText = byId("public-music-track");
-            trackText.textContent = track ? track.name + " — " + track.artists : "";
-            const trackUrl = track ? safeHttpsUrl(track.url) : "";
-            if (trackUrl && new URL(trackUrl).hostname === "open.spotify.com") {
-                const link = document.createElement("a");
-                link.href = trackUrl;
-                link.target = "_blank";
-                link.rel = "noopener noreferrer";
-                link.textContent = trackText.textContent;
-                trackText.replaceChildren(link);
+            if (viewedProfileId !== requestedId) return;
+            if (!profileResult.data) {
+                byId("profile-status").textContent = "No se encontró ese perfil.";
+                byId("profile-activity").textContent = "";
+                return;
             }
-            byId("public-profile-dialog").showModal();
+            viewedProfile = profileResult.data;
+            viewedSpotifyProfile = spotifyResult.data;
+            renderProfile();
+            if (currentUser?.id === requestedId) fillProfileForm();
+            await loadProfileActivity(requestedId);
         } catch (error) {
-            wallStatus.textContent = "No se pudo abrir el perfil: " + error.message;
+            if (viewedProfileId !== requestedId) return;
+            byId("profile-status").textContent = "No se pudo cargar el perfil: " + error.message;
+            byId("profile-activity-status").textContent =
+                "No se pudo cargar la actividad: " + error.message;
         }
+    }
+
+    function renderRoute() {
+        const pageIds = ["login-page", "home-page", "profile-page"];
+        pageIds.forEach((id) => { byId(id).hidden = true; });
+        const nav = byId("main-nav");
+        nav.hidden = !currentUser;
+        if (!currentUser) {
+            byId("login-page").hidden = false;
+            return;
+        }
+
+        const route = window.location.hash.replace(/^#/, "");
+        if (route.startsWith("profile")) {
+            let targetId;
+            try {
+                targetId = decodeURIComponent(route.split("/")[1] || currentUser.id);
+            } catch {
+                targetId = "";
+            }
+            byId("profile-page").hidden = false;
+            if (!/^[0-9a-f-]{36}$/i.test(targetId)) {
+                byId("profile-status").textContent = "La dirección del perfil no es válida.";
+                return;
+            }
+            loadViewedProfile(targetId);
+            return;
+        }
+
+        byId("home-page").hidden = false;
+        if (route !== "home") window.history.replaceState({}, "", "#home");
     }
 
     function renderComments(container, comments, names) {
@@ -260,7 +431,7 @@ if (!SUPABASE_CONFIGURED) {
             const details = document.createElement("small");
             const author = names.get(comment.author_id);
             details.append(
-                makeProfileLink(comment.author_id, author?.display_name),
+                makeProfileLink(comment.author_id, author?.display_name, author?.photo_url),
                 document.createTextNode(" · " + formatDate(comment.created_at)),
             );
             item.append(body, details);
@@ -337,7 +508,7 @@ if (!SUPABASE_CONFIGURED) {
             .from("featured_comments")
             .select("id, author_id, body, created_at")
             .eq("featured_id", "main")
-            .order("created_at", { ascending: true })
+            .order("created_at", { ascending: false })
             .limit(200);
         if (commentsError) throw commentsError;
         const names = await loadProfiles(comments.map((comment) => comment.author_id));
@@ -361,7 +532,7 @@ if (!SUPABASE_CONFIGURED) {
                 .from("post_comments")
                 .select("id, post_id, author_id, body, created_at")
                 .in("post_id", postIds)
-                .order("created_at", { ascending: true })
+                .order("created_at", { ascending: false })
                 .limit(1000);
             if (error) throw error;
             comments = data;
@@ -389,7 +560,11 @@ if (!SUPABASE_CONFIGURED) {
             article.className = "post";
             const heading = document.createElement("h3");
             heading.appendChild(
-                makeProfileLink(post.author_id, names.get(post.author_id)?.display_name),
+                makeProfileLink(
+                    post.author_id,
+                    names.get(post.author_id)?.display_name,
+                    names.get(post.author_id)?.photo_url,
+                ),
             );
             const body = document.createElement("p");
             body.className = "post-body";
@@ -485,6 +660,9 @@ if (!SUPABASE_CONFIGURED) {
         currentUser = user;
         currentProfile = null;
         currentSpotifyProfile = null;
+        viewedProfile = null;
+        viewedSpotifyProfile = null;
+        viewedProfileId = null;
         isSiteAdmin = false;
 
         byId("login-google").hidden = Boolean(user);
@@ -511,24 +689,28 @@ if (!SUPABASE_CONFIGURED) {
             }
         } else {
             byId("greeting").textContent =
-                "Inicia sesión para publicar, comentar y personalizar tu perfil.";
+                "Inicia sesión o crea una cuenta para entrar al muro.";
             authStatus.textContent = "No has iniciado sesión.";
             byId("profile-form").reset();
+            byId("auth-password").value = "";
         }
 
         renderProfile();
         byId("featured-form").hidden = !isSiteAdmin;
-        await Promise.all([
-            loadProfile().catch((error) => {
-                profileStatus.textContent = "No se pudo cargar el perfil: " + error.message;
-            }),
-            loadFeatured().catch((error) => {
-                featuredStatus.textContent = "No se pudo cargar la publicación principal: " + error.message;
-            }),
-            loadWall().catch((error) => {
-                wallStatus.textContent = "No se pudo cargar el muro: " + error.message;
-            }),
-        ]);
+        if (user) {
+            await Promise.all([
+                loadProfile().catch((error) => {
+                    profileStatus.textContent = "No se pudo cargar el perfil: " + error.message;
+                }),
+                loadFeatured().catch((error) => {
+                    featuredStatus.textContent = "No se pudo cargar la publicación principal: " + error.message;
+                }),
+                loadWall().catch((error) => {
+                    wallStatus.textContent = "No se pudo cargar el muro: " + error.message;
+                }),
+            ]);
+        }
+        renderRoute();
     }
 
     byId("login-google").disabled = false;
@@ -546,12 +728,61 @@ if (!SUPABASE_CONFIGURED) {
                         redirectTo: window.location.origin + window.location.pathname,
                     },
                 });
-                if (error) authStatus.textContent = "Error al iniciar sesión: " + error.message;
+                if (error) byId("auth-form-status").textContent =
+                    "Error al iniciar sesión: " + error.message;
             } catch (error) {
-                authStatus.textContent = "Error al iniciar sesión: " + error.message;
+                byId("auth-form-status").textContent =
+                    "Error al iniciar sesión: " + error.message;
             }
         });
     }
+
+    byId("auth-mode-toggle").addEventListener("click", () => {
+        authFormMode = authFormMode === "signin" ? "signup" : "signin";
+        const signingUp = authFormMode === "signup";
+        byId("auth-submit").textContent = signingUp ? "Crear cuenta" : "Iniciar sesión";
+        byId("auth-mode-toggle").textContent = signingUp
+            ? "¿Ya tienes cuenta? Inicia sesión"
+            : "¿No tienes cuenta? Regístrate";
+        byId("auth-password").autocomplete = signingUp ? "new-password" : "current-password";
+        byId("auth-form-status").textContent = "";
+    });
+
+    byId("auth-form").addEventListener("submit", async (event) => {
+        event.preventDefault();
+        const email = byId("auth-email").value.trim();
+        const password = byId("auth-password").value;
+        const button = byId("auth-submit");
+        button.disabled = true;
+        byId("auth-form-status").textContent = authFormMode === "signup"
+            ? "Creando cuenta..."
+            : "Iniciando sesión...";
+        try {
+            if (authFormMode === "signup") {
+                const { data, error } = await supabase.auth.signUp({
+                    email,
+                    password,
+                    options: {
+                        emailRedirectTo: window.location.origin + window.location.pathname,
+                    },
+                });
+                if (error) throw error;
+                byId("auth-form-status").textContent = data.session
+                    ? "Cuenta creada. Ya puedes entrar al muro."
+                    : "Cuenta creada. Revisa tu correo para confirmar el registro.";
+            } else {
+                const { error } = await supabase.auth.signInWithPassword({ email, password });
+                if (error) throw error;
+                byId("auth-form-status").textContent = "Sesión iniciada.";
+            }
+        } catch (error) {
+            byId("auth-form-status").textContent =
+                (authFormMode === "signup" ? "No se pudo crear la cuenta: " : "No se pudo iniciar sesión: ") +
+                error.message;
+        } finally {
+            button.disabled = false;
+        }
+    });
 
     byId("logout").addEventListener("click", async () => {
         const { error } = await supabase.auth.signOut();
@@ -564,11 +795,17 @@ if (!SUPABASE_CONFIGURED) {
 
         const displayName = byId("profile-name-input").value.trim();
         const bio = byId("profile-bio-input").value.trim();
+        const education = byId("profile-education-input").value.trim();
+        const work = byId("profile-work-input").value.trim();
+        const birthDate = byId("profile-birth-date-input").value || null;
+        const gender = byId("profile-gender-input").value;
         const photoField = byId("avatar-url");
         const backgroundField = byId("background-url");
         const photoUrl = safeHttpsUrl(photoField.value.trim());
         const backgroundUrl = safeHttpsUrl(backgroundField.value.trim());
         if (!displayName || displayName.length > 40 || bio.length > 300 ||
+            education.length > 120 || work.length > 120 ||
+            (birthDate && birthDate > byId("profile-birth-date-input").max) ||
             (photoField.value && !photoUrl) ||
             (backgroundField.value && !backgroundUrl)) {
             profileStatus.textContent =
@@ -587,6 +824,10 @@ if (!SUPABASE_CONFIGURED) {
                 id: currentUser.id,
                 display_name: displayName,
                 bio,
+                education,
+                work,
+                birth_date: birthDate,
+                gender,
                 photo_url: uploadedPhoto || photoUrl,
                 background_url: uploadedBackground || backgroundUrl,
                 font: byId("profile-font").value,
@@ -595,9 +836,13 @@ if (!SUPABASE_CONFIGURED) {
             if (error) throw error;
 
             currentProfile = data;
+            viewedProfile = data;
+            viewedSpotifyProfile = currentSpotifyProfile;
+            viewedProfileId = currentUser.id;
             byId("avatar-file").value = "";
             byId("background-file").value = "";
             renderProfile();
+            await loadProfileActivity(currentUser.id);
             profileStatus.textContent = "Perfil guardado.";
         } catch (error) {
             profileStatus.textContent = "No se pudo guardar el perfil: " + error.message;
@@ -689,20 +934,55 @@ if (!SUPABASE_CONFIGURED) {
         }
     });
 
+    byId("profile-nav-avatar").addEventListener("click", () => {
+        if (currentUser) openPublicProfile(currentUser.id);
+    });
+    byId("profile-avatar-button").addEventListener("click", () => {
+        if (currentUser) openPublicProfile(currentUser.id);
+    });
+    byId("back-to-home").addEventListener("click", () => {
+        window.location.hash = "home";
+    });
+    byId("my-profile-link").addEventListener("click", (event) => {
+        event.preventDefault();
+        if (currentUser) openPublicProfile(currentUser.id);
+    });
+    window.addEventListener("hashchange", renderRoute);
+
     const channel = supabase.channel("foxvtblog-updates")
         .on("postgres_changes", { event: "*", schema: "public", table: "posts" },
-            () => scheduleRefresh("wall", loadWall))
+            () => {
+                scheduleRefresh("wall", loadWall);
+                if (viewedProfileId) {
+                    scheduleRefresh("profile-activity", () => loadProfileActivity(viewedProfileId));
+                }
+            })
         .on("postgres_changes", { event: "*", schema: "public", table: "post_comments" },
-            () => scheduleRefresh("wall", loadWall))
-        .on("postgres_changes", { event: "*", schema: "public", table: "featured_posts" },
-            () => scheduleRefresh("featured", loadFeatured))
+            () => {
+                scheduleRefresh("wall", loadWall);
+                if (viewedProfileId) {
+                    scheduleRefresh("profile-activity", () => loadProfileActivity(viewedProfileId));
+                }
+            })
         .on("postgres_changes", { event: "*", schema: "public", table: "featured_comments" },
+            () => {
+                scheduleRefresh("featured", loadFeatured);
+                if (viewedProfileId) {
+                    scheduleRefresh("profile-activity", () => loadProfileActivity(viewedProfileId));
+                }
+            })
+        .on("postgres_changes", { event: "*", schema: "public", table: "featured_posts" },
             () => scheduleRefresh("featured", loadFeatured))
         .on("postgres_changes", { event: "*", schema: "public", table: "profiles" },
             () => {
                 scheduleRefresh("wall", loadWall);
                 scheduleRefresh("featured", loadFeatured);
-                if (currentUser) scheduleRefresh("profile", loadProfile);
+                if (currentUser) {
+                    scheduleRefresh("profile", loadProfile);
+                    if (viewedProfileId) {
+                        scheduleRefresh("profile-activity", () => loadViewedProfile(viewedProfileId));
+                    }
+                }
             })
         .on("postgres_changes", { event: "*", schema: "public", table: "spotify_profiles" },
             () => {
@@ -725,6 +1005,7 @@ if (!SUPABASE_CONFIGURED) {
         }
         handleSession(data.session?.user || null);
     });
+    renderRoute();
 
     const spotifyResult = new URLSearchParams(window.location.search).get("spotify");
     if (spotifyResult === "connected") {

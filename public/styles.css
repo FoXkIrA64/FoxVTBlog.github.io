@@ -14,6 +14,23 @@ body {
     font-family: Arial, sans-serif;
 }
 
+[hidden] {
+    display: none !important;
+}
+
+.site-header {
+    max-width: 1000px;
+    margin-bottom: 16px;
+}
+
+.brand {
+    text-decoration: none;
+}
+
+.brand h1 {
+    margin-top: 0;
+}
+
 .card {
     max-width: 860px;
     margin: 32px auto;
@@ -36,6 +53,15 @@ nav {
     gap: 16px;
 }
 
+.page {
+    max-width: 1000px;
+    margin: 0 auto;
+}
+
+.page > .card {
+    max-width: 100%;
+}
+
 a {
     color: #ffe680;
 }
@@ -53,9 +79,48 @@ button:disabled {
 textarea,
 input[type="text"],
 input[type="url"],
+input[type="email"],
+input[type="password"],
+input[type="date"],
 select {
     max-width: 100%;
     padding: 8px;
+}
+
+input[type="email"],
+input[type="password"],
+input[type="date"],
+input[type="text"] {
+    width: min(100%, 420px);
+}
+
+form p {
+    margin: 16px 0;
+}
+
+.form-divider {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin: 24px auto;
+    max-width: 480px;
+    color: #ddd;
+}
+
+.form-divider::before,
+.form-divider::after {
+    flex: 1;
+    height: 1px;
+    background: rgba(255, 215, 0, 0.6);
+    content: "";
+}
+
+.text-button {
+    border: 0;
+    background: transparent;
+    color: #ffe680;
+    font: inherit;
+    text-decoration: underline;
 }
 
 textarea {
@@ -67,6 +132,30 @@ textarea {
     justify-content: center;
     flex-wrap: wrap;
     gap: 8px;
+}
+
+.avatar-button,
+.profile-avatar-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+}
+
+.avatar-button img {
+    width: 42px;
+    height: 42px;
+    border: 2px solid #ffd700;
+    border-radius: 50%;
+    object-fit: cover;
+}
+
+.profile-avatar-button {
+    min-width: 100px;
+    min-height: 100px;
 }
 
 .status {
@@ -111,6 +200,34 @@ textarea {
     object-fit: cover;
 }
 
+.profile-details {
+    display: grid;
+    grid-template-columns: minmax(100px, max-content) minmax(0, 1fr);
+    gap: 8px 14px;
+    max-width: 520px;
+    margin: 20px auto;
+    text-align: left;
+}
+
+.profile-details dt {
+    color: #ffe680;
+    font-weight: bold;
+}
+
+.profile-details dd {
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+
+.profile-activity-item {
+    margin: 16px 0;
+    padding: 18px;
+    border: 1px solid rgba(255, 215, 0, 0.7);
+    border-radius: 8px;
+    text-align: left;
+    overflow-wrap: anywhere;
+}
+
 .featured-post,
 .post {
     margin: 16px 0;
@@ -138,6 +255,9 @@ textarea {
 }
 
 .profile-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
     margin: 0;
     padding: 0;
     border: 0;
@@ -145,6 +265,18 @@ textarea {
     color: #ffe680;
     font: inherit;
     text-decoration: underline;
+}
+
+.profile-link-avatar {
+    width: 34px;
+    height: 34px;
+    border: 2px solid #ffd700;
+    border-radius: 50%;
+    object-fit: cover;
+}
+
+.profile-link-avatar[hidden] {
+    display: none;
 }
 
 dialog {
@@ -174,5 +306,14 @@ dialog::backdrop {
     .card {
         margin: 20px auto;
         padding: 18px;
+    }
+
+    .profile-details {
+        grid-template-columns: 1fr;
+        gap: 2px;
+    }
+
+    .profile-details dd {
+        margin-bottom: 10px;
     }
 }
