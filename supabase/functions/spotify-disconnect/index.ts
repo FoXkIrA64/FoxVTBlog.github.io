@@ -1,8 +1,12 @@
 import { withSupabase } from "npm:@supabase/server@1";
-import { jsonResponse } from "../_shared/http.ts";
+import { corsPreflightResponse, jsonResponse } from "../_shared/http.ts";
 
 export default {
   fetch: withSupabase({ auth: "user" }, async (request, context) => {
+    if (request.method === "OPTIONS") {
+      return corsPreflightResponse();
+    }
+
     if (request.method !== "POST") {
       return jsonResponse({ error: "Method not allowed" }, 405);
     }

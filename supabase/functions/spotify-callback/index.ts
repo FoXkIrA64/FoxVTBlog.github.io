@@ -7,6 +7,14 @@ export default {
     const code = requestUrl.searchParams.get("code");
     const state = requestUrl.searchParams.get("state");
     const admin = context.supabaseAdmin;
+    const clientId = Deno.env.get("SPOTIFY_CLIENT_ID")?.trim();
+    const clientSecret = Deno.env.get("SPOTIFY_CLIENT_SECRET")?.trim();
+    const redirectUri = Deno.env.get("SPOTIFY_REDIRECT_URI")?.trim();
+
+    if (!clientId || !clientSecret || !redirectUri) {
+      console.error("Spotify Edge Function OAuth secrets are not configured.");
+      return redirectToSite("error");
+    }
 
     if (requestUrl.searchParams.has("error") || !code || !state) {
       return redirectToSite("cancelled");
@@ -25,9 +33,7 @@ export default {
     }
 
     try {
-      const credentials = btoa(
-        `${Deno.env.get("SPOTIFY_CLIENT_ID")}:${Deno.env.get("SPOTIFY_CLIENT_SECRET")}`,
-      );
+      const credentials = btoa(`${clientId}:${clientSecret}`);
       const tokenResponse = await fetch("https://accounts.spotify.com/api/token", {
         method: "POST",
         headers: {
@@ -37,7 +43,7 @@ export default {
         body: new URLSearchParams({
           grant_type: "authorization_code",
           code,
-          redirect_uri: Deno.env.get("SPOTIFY_REDIRECT_URI")!,
+          redirect_uri: redirectUri,
         }),
       });
 
@@ -68,7 +74,10 @@ export default {
 
       return redirectToSite("connected");
     } catch (error) {
-      console.error("Spotify callback failed:", error.message);
+      console.error(
+        "Spotify callback failed:",
+        error instanceof Error ? error.message : String(error),
+      );
       return redirectToSite("error");
     }
   }),

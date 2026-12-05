@@ -13,3 +13,14 @@ El perfil tiene apartados para publicaciones, respuestas/comentarios e imágenes
 ## Base de datos
 
 Antes de publicar esta versión, aplica la migración `supabase/migrations/20261205101500_profile_core.sql` junto con las migraciones anteriores. La migración mueve las fechas de nacimiento existentes a la tabla privada y crea la vista pública que calcula la edad.
+
+## Spotify Edge Functions
+
+Configura estos secretos en Supabase → Edge Functions → Secrets. No los guardes en el repositorio:
+
+- `SPOTIFY_CLIENT_ID`
+- `SPOTIFY_CLIENT_SECRET` (genera uno nuevo si el anterior estuvo en el código)
+- `SPOTIFY_REDIRECT_URI` (debe coincidir exactamente con la URL registrada en Spotify; termina en `/functions/v1/spotify-callback`)
+- `SITE_URL` (URL HTTPS del sitio web)
+
+Después de guardar los secretos, despliega las funciones desde la raíz del proyecto con Supabase CLI: `supabase functions deploy`. La función `spotify-callback` debe permanecer con `verify_jwt = false` para que Spotify pueda completar la redirección OAuth.

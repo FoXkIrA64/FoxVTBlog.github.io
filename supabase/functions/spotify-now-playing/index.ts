@@ -1,8 +1,12 @@
 import { withSupabase } from "npm:@supabase/server@1";
-import { jsonResponse } from "../_shared/http.ts";
+import { corsPreflightResponse, jsonResponse } from "../_shared/http.ts";
 
 export default {
   fetch: withSupabase({ auth: "user" }, async (request, context) => {
+    if (request.method === "OPTIONS") {
+      return corsPreflightResponse();
+    }
+
     if (request.method !== "POST") {
       return jsonResponse({ error: "Method not allowed" }, 405);
     }
@@ -24,9 +28,14 @@ export default {
       return jsonResponse({ connected: false, track: null });
     }
 
-    const credentials = btoa(
-      `${Deno.env.get("SPOTIFY_CLIENT_ID")}:${Deno.env.get("SPOTIFY_CLIENT_SECRET")}`,
-    );
+    const clientId = Deno.env.get("SPOTIFY_CLIENT_ID")?.trim();
+    const clientSecret = Deno.env.get("SPOTIFY_CLIENT_SECRET")?.trim();
+    if (!clientId || !clientSecret) {
+      console.error("Spotify Edge Function client credentials are not configured.");
+      return jsonResponse({ error: "Spotify no está configurado en el servidor." }, 500);
+    }
+
+    const credentials = btoa(`${clientId}:${clientSecret}`);
     const refreshResponse = await fetch("https://accounts.spotify.com/api/token", {
       method: "POST",
       headers: {
