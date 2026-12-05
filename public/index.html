@@ -91,11 +91,13 @@
                                 <img id="profile-avatar" class="profile-avatar" alt="Foto de perfil" hidden>
                             </button>
                             <h2 id="profile-name"></h2>
+                            <p id="profile-username"></p>
                             <p id="profile-bio"></p>
                             <dl id="profile-details" class="profile-details"></dl>
                             <p id="music-status"></p>
                             <p id="music-track"></p>
                             <div class="button-row">
+                                <button id="edit-profile" type="button" hidden>Editar perfil</button>
                                 <button id="spotify-connect" type="button" hidden>Conectar Spotify</button>
                                 <button id="spotify-refresh" type="button" hidden>Actualizar música</button>
                                 <button id="spotify-disconnect" type="button" hidden>Desconectar Spotify</button>
@@ -103,73 +105,114 @@
                         </div>
                     </div>
                     <p id="profile-status" class="status" aria-live="polite"></p>
-
-                    <details id="profile-settings" hidden>
-                        <summary>Editar mi perfil</summary>
-                        <form id="profile-form">
-                            <p>
-                                <label for="profile-name-input">Nombre visible</label><br>
-                                <input id="profile-name-input" type="text" maxlength="40" required>
-                            </p>
-                            <p>
-                                <label for="profile-bio-input">Biografía</label><br>
-                                <textarea id="profile-bio-input" rows="3" maxlength="300"></textarea>
-                            </p>
-                            <p>
-                                <label for="profile-education-input">Estudios (opcional)</label><br>
-                                <input id="profile-education-input" type="text" maxlength="120">
-                            </p>
-                            <p>
-                                <label for="profile-work-input">Trabajo (opcional)</label><br>
-                                <input id="profile-work-input" type="text" maxlength="120">
-                            </p>
-                            <p>
-                                <label for="profile-birth-date-input">Fecha de nacimiento (opcional)</label><br>
-                                <input id="profile-birth-date-input" type="date">
-                            </p>
-                            <p>
-                                <label for="profile-gender-input">Género (opcional)</label><br>
-                                <select id="profile-gender-input">
-                                    <option value="">Prefiero no indicarlo</option>
-                                    <option value="Mujer">Mujer</option>
-                                    <option value="Hombre">Hombre</option>
-                                    <option value="No binario">No binario</option>
-                                    <option value="Otro">Otro</option>
-                                </select>
-                            </p>
-                            <p>
-                                <label for="avatar-url">Foto de perfil (URL HTTPS)</label><br>
-                                <input id="avatar-url" type="url" maxlength="2048">
-                                <br><label for="avatar-file">o cargar una imagen (máximo 5 MB)</label><br>
-                                <input id="avatar-file" type="file" accept="image/jpeg,image/png,image/webp,image/gif">
-                            </p>
-                            <p>
-                                <label for="background-url">Fondo del perfil (URL HTTPS)</label><br>
-                                <input id="background-url" type="url" maxlength="2048">
-                                <br><label for="background-file">o cargar una imagen (máximo 5 MB)</label><br>
-                                <input id="background-file" type="file" accept="image/jpeg,image/png,image/webp,image/gif">
-                            </p>
-                            <p>
-                                <label for="profile-font">Fuente</label><br>
-                                <select id="profile-font">
-                                    <option value="Arial">Arial</option>
-                                    <option value="Georgia">Georgia</option>
-                                    <option value="Verdana">Verdana</option>
-                                    <option value="Trebuchet MS">Trebuchet MS</option>
-                                    <option value="Courier New">Courier New</option>
-                                </select>
-                            </p>
-                            <button id="save-profile" type="submit">Guardar perfil</button>
-                        </form>
-                    </details>
                 </section>
 
                 <section class="card">
-                    <h2>Publicaciones y comentarios</h2>
+                    <h2>Actividad del perfil</h2>
+                    <div class="profile-tabs" role="tablist" aria-label="Actividad del perfil">
+                        <button id="tab-posts" type="button" role="tab" aria-selected="true" aria-controls="profile-posts-panel">Publicaciones</button>
+                        <button id="tab-comments" type="button" role="tab" aria-selected="false" aria-controls="profile-comments-panel" tabindex="-1">Respuestas / Comentarios</button>
+                        <button id="tab-media" type="button" role="tab" aria-selected="false" aria-controls="profile-media-panel" tabindex="-1">Multimedia</button>
+                    </div>
                     <p id="profile-activity-status" class="status" aria-live="polite"></p>
-                    <div id="profile-activity"></div>
+                    <section id="profile-posts-panel" class="profile-tab-panel" role="tabpanel" aria-labelledby="tab-posts">
+                        <div id="profile-posts"></div>
+                    </section>
+                    <section id="profile-comments-panel" class="profile-tab-panel" role="tabpanel" aria-labelledby="tab-comments" hidden>
+                        <div id="profile-comments"></div>
+                    </section>
+                    <section id="profile-media-panel" class="profile-tab-panel" role="tabpanel" aria-labelledby="tab-media" hidden>
+                        <form id="media-upload-form" hidden>
+                            <label for="media-file">Agregar imagen al perfil (máximo 5 MB)</label><br>
+                            <input id="media-file" type="file" accept="image/jpeg,image/png,image/webp,image/gif" required>
+                            <p>
+                                <label for="media-caption">Descripción (opcional)</label><br>
+                                <input id="media-caption" type="text" maxlength="300">
+                            </p>
+                            <button id="upload-media" type="submit">Subir imagen</button>
+                        </form>
+                        <p id="media-status" class="status" aria-live="polite"></p>
+                        <div id="profile-media-items" class="profile-media-grid"></div>
+                    </section>
                 </section>
             </section>
         </main>
+
+        <dialog id="profile-editor-dialog" aria-labelledby="profile-editor-title">
+            <div class="dialog-close">
+                <button id="close-profile-editor" type="button">Cerrar</button>
+            </div>
+            <h2 id="profile-editor-title">Editar perfil</h2>
+            <button id="profile-setup-logout" type="button" hidden>Cerrar sesión y salir</button>
+            <p>La fecha de nacimiento se mantiene privada. Por ahora, la edad calculada y los demás datos del perfil son públicos; la privacidad para amigos se añadirá junto con las amistades.</p>
+            <p id="profile-editor-status" class="status" aria-live="polite"></p>
+            <form id="profile-form">
+                <p>
+                    <label for="profile-username-input">Nombre de usuario (único)</label><br>
+                    <input id="profile-username-input" type="text" minlength="3" maxlength="24" pattern="[a-z0-9_]{3,24}" autocomplete="username" required>
+                    <small>Usa entre 3 y 24 letras minúsculas, números o guion bajo.</small>
+                </p>
+                <p>
+                    <label for="profile-name-input">Nombre visible (opcional)</label><br>
+                    <input id="profile-name-input" type="text" maxlength="40">
+                </p>
+                <p>
+                    <label for="profile-birth-date-input">Fecha de nacimiento (privada; la edad calculada será pública)</label><br>
+                    <input id="profile-birth-date-input" type="date" required>
+                </p>
+                <p>
+                    <label for="profile-gender-input">Género</label><br>
+                    <select id="profile-gender-input" required>
+                        <option value="">Selecciona una opción</option>
+                        <option value="Mujer">Mujer</option>
+                        <option value="Hombre">Hombre</option>
+                        <option value="No binario">No binario</option>
+                        <option value="Otro">Otro</option>
+                        <option value="Prefiero no indicarlo">Prefiero no indicarlo</option>
+                    </select>
+                </p>
+                <p>
+                    <label for="profile-bio-input">Biografía (opcional)</label><br>
+                    <textarea id="profile-bio-input" rows="3" maxlength="300"></textarea>
+                </p>
+                <p>
+                    <label for="profile-education-input">Estudios (opcional)</label><br>
+                    <input id="profile-education-input" type="text" maxlength="120">
+                </p>
+                <p>
+                    <label for="profile-work-input">Trabajo (opcional)</label><br>
+                    <input id="profile-work-input" type="text" maxlength="120">
+                </p>
+                <p>
+                    <label for="avatar-url">Foto de perfil (URL HTTPS, opcional)</label><br>
+                    <input id="avatar-url" type="url" maxlength="2048">
+                    <br><label for="avatar-file">o cargar una imagen (máximo 5 MB)</label><br>
+                    <input id="avatar-file" type="file" accept="image/jpeg,image/png,image/webp,image/gif">
+                </p>
+                <p>
+                    <label for="background-url">Fondo del perfil (URL HTTPS, opcional)</label><br>
+                    <input id="background-url" type="url" maxlength="2048">
+                    <br><label for="background-file">o cargar una imagen (máximo 5 MB)</label><br>
+                    <input id="background-file" type="file" accept="image/jpeg,image/png,image/webp,image/gif">
+                </p>
+                <p>
+                    <label for="profile-font">Fuente</label><br>
+                    <select id="profile-font">
+                        <option value="Arial">Arial</option>
+                        <option value="Georgia">Georgia</option>
+                        <option value="Verdana">Verdana</option>
+                        <option value="Trebuchet MS">Trebuchet MS</option>
+                        <option value="Courier New">Courier New</option>
+                    </select>
+                </p>
+                <p>
+                    <label for="profile-css-input">CSS limitado a esta sección del perfil</label><br>
+                    <textarea id="profile-css-input" rows="5" maxlength="2000" spellcheck="false"
+                        placeholder="background-color: #222222;&#10;color: #ffffff;&#10;border-radius: 12px;"></textarea>
+                    <small>Propiedades permitidas: background-color, color, border-color, border-radius, font-family y text-align. Escribe una declaración por línea; no se aceptan selectores ni URL.</small>
+                </p>
+                <button id="save-profile" type="submit">Guardar perfil</button>
+            </form>
+        </dialog>
     </body>
 </html>

@@ -228,6 +228,48 @@ textarea {
     overflow-wrap: anywhere;
 }
 
+.profile-tabs {
+    display: flex;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 16px 0;
+}
+
+.profile-tabs [aria-selected="true"] {
+    border-color: #ffd700;
+    background: #ffd700;
+    color: #171717;
+    font-weight: bold;
+}
+
+.profile-tab-panel {
+    min-height: 100px;
+}
+
+.profile-media-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+    gap: 12px;
+    margin-top: 16px;
+}
+
+.profile-media-item {
+    margin: 0;
+    padding: 10px;
+    border: 1px solid rgba(255, 215, 0, 0.7);
+    border-radius: 8px;
+    overflow-wrap: anywhere;
+}
+
+.profile-media-item img {
+    display: block;
+    width: 100%;
+    aspect-ratio: 1;
+    border-radius: 4px;
+    object-fit: cover;
+}
+
 .featured-post,
 .post {
     margin: 16px 0;
@@ -287,6 +329,20 @@ dialog {
     border-radius: 12px;
     background: #171717;
     color: #fff;
+}
+
+dialog[open] {
+    display: block;
+}
+
+dialog form {
+    text-align: left;
+}
+
+dialog small {
+    display: inline-block;
+    margin-top: 4px;
+    color: #ddd;
 }
 
 dialog::backdrop {

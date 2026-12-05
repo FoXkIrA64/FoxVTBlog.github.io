@@ -27,11 +27,13 @@ if (!SUPABASE_CONFIGURED) {
     const supabase = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY);
     let currentUser = null;
     let currentProfile = null;
+    let currentBirthDate = null;
     let currentSpotifyProfile = null;
     let viewedProfile = null;
     let viewedSpotifyProfile = null;
     let viewedProfileId = null;
     let isSiteAdmin = false;
+    let profileComplete = false;
     let authFormMode = "signin";
     let handledUserId;
     let spotifyPollUserId = null;
@@ -55,11 +57,15 @@ if (!SUPABASE_CONFIGURED) {
     function userDisplayName(user = currentUser) {
         if (!user) return "Usuario";
         const profileName = user.id === currentUser?.id
-            ? currentProfile?.display_name
+            ? currentProfile?.display_name || currentProfile?.username
             : null;
         const metadataName =
             user.user_metadata?.full_name || user.user_metadata?.name;
         return (profileName || metadataName || user.email || "Usuario").slice(0, 40);
+    }
+
+    function profileDisplayName(profile) {
+        return profile?.display_name || profile?.username || "Usuario";
     }
 
     function setImage(image, url) {
@@ -78,10 +84,32 @@ if (!SUPABASE_CONFIGURED) {
         const spotify = viewedProfileId ? viewedSpotifyProfile : currentSpotifyProfile;
         const isOwnProfile = Boolean(currentUser && profile?.id === currentUser.id);
         byId("profile-name").textContent =
-            profile?.display_name || (viewedProfileId ? "Perfil" : userDisplayName());
+            profile?.display_name || profile?.username ||
+            (viewedProfileId ? "Perfil" : userDisplayName());
+        byId("profile-username").textContent =
+            profile?.username ? "@" + profile.username : "";
         byId("profile-bio").textContent = profile?.bio || "";
-        byId("profile-card").style.fontFamily =
-            fontFamilies[profile?.font] || fontFamilies.Arial;
+        const profileCss = byId("profile-page").style;
+        profileCss.fontFamily = fontFamilies[profile?.font] || fontFamilies.Arial;
+        for (const property of [
+            "background-color",
+            "color",
+            "border-color",
+            "border-radius",
+            "font-family",
+            "text-align",
+        ]) {
+            profileCss.removeProperty(property);
+        }
+        try {
+            parseProfileCss(profile?.custom_css || "").forEach((value, property) => {
+                profileCss.setProperty(property, property === "font-family"
+                    ? fontFamilies[value]
+                    : value);
+            });
+        } catch {
+            profileStatus.textContent = "Se omitió una personalización CSS no válida.";
+        }
         setImage(
             byId("profile-avatar"),
             profile?.photo_url || (isOwnProfile ? currentUser?.user_metadata?.avatar_url : ""),
@@ -96,9 +124,9 @@ if (!SUPABASE_CONFIGURED) {
         const detailFields = [
             ["Estudios", profile?.education],
             ["Trabajo", profile?.work],
-            ["Fecha de nacimiento", profile?.birth_date
-                ? new Date(profile.birth_date + "T00:00:00").toLocaleDateString("es-MX")
-                : ""],
+            ["Edad", profile?.age === null || profile?.age === undefined
+                ? ""
+                : profile.age + " años"],
             ["Género", profile?.gender],
         ];
         detailFields.filter(([, value]) => value).forEach(([label, value]) => {
@@ -133,7 +161,8 @@ if (!SUPABASE_CONFIGURED) {
             musicTrack.textContent = "";
         }
 
-        byId("profile-settings").hidden = !isOwnProfile;
+        byId("edit-profile").hidden = !isOwnProfile;
+        byId("media-upload-form").hidden = !isOwnProfile;
         byId("spotify-connect").hidden =
             !isOwnProfile || Boolean(spotify?.connected);
         byId("spotify-refresh").hidden =
@@ -147,17 +176,19 @@ if (!SUPABASE_CONFIGURED) {
     }
 
     function fillProfileForm() {
+        byId("profile-username-input").value = currentProfile?.username || "";
         byId("profile-name-input").value =
-            currentProfile?.display_name || userDisplayName();
+            currentProfile?.display_name || "";
         byId("profile-bio-input").value = currentProfile?.bio || "";
         byId("profile-education-input").value = currentProfile?.education || "";
         byId("profile-work-input").value = currentProfile?.work || "";
-        byId("profile-birth-date-input").value = currentProfile?.birth_date || "";
+        byId("profile-birth-date-input").value = currentBirthDate || "";
         byId("profile-gender-input").value = currentProfile?.gender || "";
         byId("avatar-url").value = currentProfile?.photo_url || "";
         byId("background-url").value = currentProfile?.background_url || "";
         byId("profile-font").value =
             fontFamilies[currentProfile?.font] ? currentProfile.font : "Arial";
+        byId("profile-css-input").value = currentProfile?.custom_css || "";
     }
 
     const today = new Date();
@@ -167,6 +198,40 @@ if (!SUPABASE_CONFIGURED) {
         String(today.getDate()).padStart(2, "0"),
     ].join("-");
 
+    function parseProfileCss(cssText) {
+        const allowed = {
+            "background-color": (value) => /^#(?:[0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(value),
+            "color": (value) => /^#(?:[0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(value),
+            "border-color": (value) => /^#(?:[0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(value),
+            "border-radius": (value) => {
+                const match = /^(0|[1-9]\d{0,2})(px|rem|%)$/.exec(value);
+                if (!match) return false;
+                const amount = Number(match[1]);
+                return match[2] === "px" ? amount <= 40
+                    : match[2] === "rem" ? amount <= 3
+                    : amount <= 50;
+            },
+            "font-family": (value) => Object.prototype.hasOwnProperty.call(fontFamilies, value),
+            "text-align": (value) => ["left", "center", "right"].includes(value),
+        };
+        const styles = new Map();
+        cssText.split(/\r?\n/).forEach((line, index) => {
+            if (!line.trim()) return;
+            const declaration = /^\s*([a-z-]+)\s*:\s*([^;{}]+?)\s*;?\s*$/.exec(line);
+            if (!declaration) {
+                throw new Error(`La declaración CSS de la línea ${index + 1} no es válida.`);
+            }
+            const property = declaration[1].toLowerCase();
+            const value = declaration[2].trim();
+            if (!Object.prototype.hasOwnProperty.call(allowed, property) ||
+                !allowed[property](value)) {
+                throw new Error(`La propiedad o el valor CSS de la línea ${index + 1} no está permitido.`);
+            }
+            styles.set(property, value);
+        });
+        return styles;
+    }
+
     async function ensureProfile(user) {
         const { data: existingProfile, error: readError } = await supabase
             .from("profiles")
@@ -174,49 +239,88 @@ if (!SUPABASE_CONFIGURED) {
             .eq("id", user.id)
             .maybeSingle();
         if (readError) throw readError;
-        if (existingProfile) return existingProfile;
-
-        const name = (
-            user.user_metadata?.full_name ||
-            user.user_metadata?.name ||
-            user.email ||
-            "Usuario"
-        ).slice(0, 40);
-        const { data, error } = await supabase
-            .from("profiles")
-            .insert({
+        let profile = existingProfile;
+        if (!profile) {
+            const name = (
+                user.user_metadata?.full_name ||
+                user.user_metadata?.name ||
+                ""
+            ).slice(0, 40);
+            const { data, error } = await supabase
+                .from("profiles")
+                .insert({
                 id: user.id,
                 display_name: name,
+                username: "user_" + user.id.replace(/-/g, ""),
                 bio: "",
+                education: "",
+                work: "",
+                gender: "Prefiero no indicarlo",
                 photo_url: safeHttpsUrl(user.user_metadata?.avatar_url),
                 background_url: "",
                 font: "Arial",
+                custom_css: "",
             })
-            .select("*")
-            .single();
-        if (error) throw error;
-        return data;
+                .select("*")
+                .single();
+            if (error) throw error;
+            profile = data;
+        }
+
+        const { data: privateProfile, error: privateReadError } = await supabase
+            .from("profile_private")
+            .select("user_id")
+            .eq("user_id", user.id)
+            .maybeSingle();
+        if (privateReadError) throw privateReadError;
+        if (!privateProfile) {
+            const { error } = await supabase.from("profile_private").insert({
+                user_id: user.id,
+            });
+            if (error) throw error;
+        }
+        return profile;
     }
 
     async function loadProfile() {
         if (!currentUser) {
             currentProfile = null;
+            currentBirthDate = null;
             currentSpotifyProfile = null;
+            profileComplete = false;
+            byId("post-body").disabled = true;
+            byId("publish-post").disabled = true;
+            byId("featured-comment-body").disabled = true;
+            byId("send-featured-comment").disabled = true;
             renderProfile();
             return;
         }
 
-        const [profileResult, spotifyResult] = await Promise.all([
-            supabase.from("profiles").select("*").eq("id", currentUser.id).maybeSingle(),
+        const [profileResult, privateResult, spotifyResult] = await Promise.all([
+            supabase.from("profile_public").select("*").eq("id", currentUser.id).maybeSingle(),
+            supabase.from("profile_private").select("birth_date")
+                .eq("user_id", currentUser.id).maybeSingle(),
             supabase.from("spotify_profiles")
                 .select("connected, now_playing")
                 .eq("user_id", currentUser.id)
                 .maybeSingle(),
         ]);
         if (profileResult.error) throw profileResult.error;
+        if (privateResult.error) throw privateResult.error;
         if (spotifyResult.error) throw spotifyResult.error;
         currentProfile = profileResult.data;
+        currentBirthDate = privateResult.data?.birth_date || null;
         currentSpotifyProfile = spotifyResult.data;
+        profileComplete = Boolean(
+            /^[a-z0-9_]{3,24}$/.test(currentProfile?.username || "") &&
+            currentProfile?.gender &&
+            currentBirthDate &&
+            currentBirthDate <= byId("profile-birth-date-input").max,
+        );
+        byId("post-body").disabled = !profileComplete;
+        byId("publish-post").disabled = !profileComplete;
+        byId("featured-comment-body").disabled = !profileComplete;
+        byId("send-featured-comment").disabled = !profileComplete;
         if (!viewedProfileId || viewedProfileId === currentUser.id) {
             viewedProfile = currentProfile;
             viewedSpotifyProfile = currentSpotifyProfile;
@@ -230,8 +334,8 @@ if (!SUPABASE_CONFIGURED) {
         const ids = [...new Set(userIds.filter(Boolean))];
         if (ids.length === 0) return new Map();
         const { data, error } = await supabase
-            .from("profiles")
-            .select("id, display_name, bio, photo_url, background_url, font")
+            .from("profile_public")
+            .select("id, username, display_name, bio, photo_url, background_url, font")
             .in("id", ids);
         if (error) throw error;
         return new Map(data.map((profile) => [profile.id, profile]));
@@ -257,13 +361,17 @@ if (!SUPABASE_CONFIGURED) {
     }
 
     async function loadProfileActivity(userId) {
-        const activity = byId("profile-activity");
+        const postsContainer = byId("profile-posts");
+        const commentsContainer = byId("profile-comments");
+        const mediaContainer = byId("profile-media-items");
         const status = byId("profile-activity-status");
         if (viewedProfileId !== userId) return;
-        activity.textContent = "";
+        postsContainer.textContent = "";
+        commentsContainer.textContent = "";
+        mediaContainer.textContent = "";
         status.textContent = "Cargando actividad...";
 
-        const [postsResult, commentsResult, featuredCommentsResult] = await Promise.all([
+        const [postsResult, commentsResult, featuredCommentsResult, mediaResult] = await Promise.all([
             supabase.from("posts")
                 .select("id, body, created_at")
                 .eq("author_id", userId)
@@ -279,10 +387,16 @@ if (!SUPABASE_CONFIGURED) {
                 .eq("author_id", userId)
                 .order("created_at", { ascending: false })
                 .limit(200),
+            supabase.from("profile_media")
+                .select("id, user_id, file_path, caption, created_at")
+                .eq("user_id", userId)
+                .order("created_at", { ascending: false })
+                .limit(100),
         ]);
         if (postsResult.error) throw postsResult.error;
         if (commentsResult.error) throw commentsResult.error;
         if (featuredCommentsResult.error) throw featuredCommentsResult.error;
+        if (mediaResult.error) throw mediaResult.error;
         if (viewedProfileId !== userId) return;
 
         const comments = commentsResult.data;
@@ -296,50 +410,100 @@ if (!SUPABASE_CONFIGURED) {
             parentPosts = data;
         }
         const postBodies = new Map(parentPosts.map((post) => [post.id, post.body]));
-        const entries = [
-            ...postsResult.data.map((post) => ({ ...post, kind: "post" })),
+        status.textContent = "";
+        if (postsResult.data.length === 0) {
+            postsContainer.textContent = "Aún no hay publicaciones.";
+        }
+        postsResult.data.forEach((post) => {
+            const item = document.createElement("article");
+            item.className = "profile-activity-item";
+            const heading = document.createElement("h3");
+            const body = document.createElement("p");
+            const date = document.createElement("small");
+            heading.textContent = "Publicó";
+            body.className = "post-body";
+            body.textContent = post.body;
+            date.textContent = formatDate(post.created_at);
+            item.append(heading, body, date);
+            postsContainer.appendChild(item);
+        });
+
+        const commentEntries = [
             ...comments.map((comment) => ({ ...comment, kind: "comment" })),
             ...featuredCommentsResult.data.map((comment) => ({
                 ...comment,
                 kind: "featured-comment",
             })),
         ].sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
-
-        status.textContent = "";
-        if (entries.length === 0) {
-            activity.textContent = "Aún no hay publicaciones ni comentarios.";
-            return;
+        if (commentEntries.length === 0) {
+            commentsContainer.textContent = "Aún no hay respuestas ni comentarios.";
         }
-        entries.forEach((entry) => {
+        commentEntries.forEach((entry) => {
             const item = document.createElement("article");
             item.className = "profile-activity-item";
             const heading = document.createElement("h3");
             const body = document.createElement("p");
-            body.className = "post-body";
             const date = document.createElement("small");
+            body.className = "post-body";
+            body.textContent = entry.body;
             date.textContent = formatDate(entry.created_at);
-            if (entry.kind === "post") {
-                heading.textContent = "Publicó";
-                body.textContent = entry.body;
-            } else if (entry.kind === "featured-comment") {
+            if (entry.kind === "featured-comment") {
                 heading.textContent = "Comentó en la publicación principal de FoxKira64";
-                body.textContent = entry.body;
-            } else {
-                heading.textContent = "Comentó en una publicación";
-                const parentBody = postBodies.get(entry.post_id);
-                if (parentBody) {
-                    const context = document.createElement("blockquote");
-                    context.textContent = parentBody;
-                    item.append(heading, context);
-                    body.textContent = entry.body;
-                    item.append(body, date);
-                    activity.appendChild(item);
-                    return;
-                }
-                body.textContent = entry.body;
+                item.append(heading, body, date);
+                commentsContainer.appendChild(item);
+                return;
             }
-            item.append(heading, body, date);
-            activity.appendChild(item);
+            heading.textContent = "Comentó en una publicación";
+            const parentBody = postBodies.get(entry.post_id);
+            if (parentBody) {
+                const context = document.createElement("blockquote");
+                context.textContent = parentBody;
+                item.append(heading, context, body, date);
+            } else {
+                item.append(heading, body, date);
+            }
+            commentsContainer.appendChild(item);
+        });
+
+        if (mediaResult.data.length === 0) {
+            mediaContainer.textContent = "Aún no hay imágenes en este perfil.";
+        }
+        mediaResult.data.forEach((media) => {
+            const item = document.createElement("figure");
+            item.className = "profile-media-item";
+            const image = document.createElement("img");
+            const imageUrl = supabase.storage.from("profile-media")
+                .getPublicUrl(media.file_path).data.publicUrl;
+            setImage(image, imageUrl);
+            image.alt = media.caption || "Imagen del perfil";
+            const caption = document.createElement("figcaption");
+            caption.textContent = media.caption || formatDate(media.created_at);
+            item.append(image, caption);
+            if (currentUser?.id === userId) {
+                const removeButton = document.createElement("button");
+                removeButton.type = "button";
+                removeButton.textContent = "Eliminar";
+                removeButton.addEventListener("click", async () => {
+                    removeButton.disabled = true;
+                    byId("media-status").textContent = "Eliminando imagen...";
+                    try {
+                        const { error: storageError } = await supabase.storage
+                            .from("profile-media").remove([media.file_path]);
+                        if (storageError) throw storageError;
+                        const { error } = await supabase.from("profile_media")
+                            .delete().eq("id", media.id).eq("user_id", userId);
+                        if (error) throw error;
+                        byId("media-status").textContent = "Imagen eliminada.";
+                        await loadProfileActivity(userId);
+                    } catch (error) {
+                        byId("media-status").textContent =
+                            "No se pudo eliminar la imagen: " + error.message;
+                        removeButton.disabled = false;
+                    }
+                });
+                item.appendChild(removeButton);
+            }
+            mediaContainer.appendChild(item);
         });
     }
 
@@ -355,9 +519,10 @@ if (!SUPABASE_CONFIGURED) {
         }
         byId("profile-status").textContent = "";
         byId("profile-activity-status").textContent = "";
+        byId("media-status").textContent = "";
         try {
             const [profileResult, spotifyResult] = await Promise.all([
-                supabase.from("profiles").select("*").eq("id", requestedId).maybeSingle(),
+                supabase.from("profile_public").select("*").eq("id", requestedId).maybeSingle(),
                 supabase.from("spotify_profiles")
                     .select("connected, now_playing")
                     .eq("user_id", requestedId)
@@ -368,7 +533,9 @@ if (!SUPABASE_CONFIGURED) {
             if (viewedProfileId !== requestedId) return;
             if (!profileResult.data) {
                 byId("profile-status").textContent = "No se encontró ese perfil.";
-                byId("profile-activity").textContent = "";
+                byId("profile-posts").textContent = "";
+                byId("profile-comments").textContent = "";
+                byId("profile-media-items").textContent = "";
                 return;
             }
             viewedProfile = profileResult.data;
@@ -384,15 +551,60 @@ if (!SUPABASE_CONFIGURED) {
         }
     }
 
+    function setActiveProfileTab(tabId) {
+        const tabs = [
+            ["tab-posts", "profile-posts-panel"],
+            ["tab-comments", "profile-comments-panel"],
+            ["tab-media", "profile-media-panel"],
+        ];
+        tabs.forEach(([buttonId, panelId]) => {
+            const selected = buttonId === tabId;
+            const button = byId(buttonId);
+            button.setAttribute("aria-selected", String(selected));
+            button.tabIndex = selected ? 0 : -1;
+            byId(panelId).hidden = !selected;
+        });
+    }
+
+    for (const tabId of ["tab-posts", "tab-comments", "tab-media"]) {
+        byId(tabId).addEventListener("click", () => setActiveProfileTab(tabId));
+        byId(tabId).addEventListener("keydown", (event) => {
+            if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+            event.preventDefault();
+            const tabIds = ["tab-posts", "tab-comments", "tab-media"];
+            const direction = event.key === "ArrowRight" ? 1 : -1;
+            const currentIndex = tabIds.indexOf(tabId);
+            const nextTabId = tabIds[(currentIndex + direction + tabIds.length) % tabIds.length];
+            byId(nextTabId).focus();
+            setActiveProfileTab(nextTabId);
+        });
+    }
+
     function renderRoute() {
         const pageIds = ["login-page", "home-page", "profile-page"];
         pageIds.forEach((id) => { byId(id).hidden = true; });
         const nav = byId("main-nav");
-        nav.hidden = !currentUser;
+        nav.hidden = !currentUser || !profileComplete;
         if (!currentUser) {
+            if (byId("profile-editor-dialog").open) {
+                byId("profile-editor-dialog").close();
+            }
             byId("login-page").hidden = false;
             return;
         }
+        if (!profileComplete) {
+            if (!byId("profile-editor-dialog").open) {
+                byId("profile-editor-title").textContent = "Completa tu perfil";
+                byId("close-profile-editor").hidden = true;
+                byId("profile-setup-logout").hidden = false;
+                fillProfileForm();
+                byId("profile-editor-dialog").showModal();
+            }
+            return;
+        }
+        byId("profile-editor-title").textContent = "Editar perfil";
+        byId("close-profile-editor").hidden = false;
+        byId("profile-setup-logout").hidden = true;
 
         const route = window.location.hash.replace(/^#/, "");
         if (route.startsWith("profile")) {
@@ -431,7 +643,7 @@ if (!SUPABASE_CONFIGURED) {
             const details = document.createElement("small");
             const author = names.get(comment.author_id);
             details.append(
-                makeProfileLink(comment.author_id, author?.display_name, author?.photo_url),
+                makeProfileLink(comment.author_id, profileDisplayName(author), author?.photo_url),
                 document.createTextNode(" · " + formatDate(comment.created_at)),
             );
             item.append(body, details);
@@ -562,7 +774,7 @@ if (!SUPABASE_CONFIGURED) {
             heading.appendChild(
                 makeProfileLink(
                     post.author_id,
-                    names.get(post.author_id)?.display_name,
+                    profileDisplayName(names.get(post.author_id)),
                     names.get(post.author_id)?.photo_url,
                 ),
             );
@@ -605,6 +817,27 @@ if (!SUPABASE_CONFIGURED) {
         return supabase.storage.from("profile-media").getPublicUrl(path).data.publicUrl;
     }
 
+    async function uploadProfileMedia(file) {
+        const supportedTypes = {
+            "image/jpeg": "jpg",
+            "image/png": "png",
+            "image/webp": "webp",
+            "image/gif": "gif",
+        };
+        if (!supportedTypes[file.type] || file.size > 5 * 1024 * 1024) {
+            throw new Error("Selecciona una imagen JPEG, PNG, WebP o GIF de hasta 5 MB.");
+        }
+
+        const path =
+            `${currentUser.id}/media/${crypto.randomUUID()}.${supportedTypes[file.type]}`;
+        const { error } = await supabase.storage.from("profile-media").upload(path, file, {
+            contentType: file.type,
+            upsert: false,
+        });
+        if (error) throw error;
+        return path;
+    }
+
     async function refreshSpotify() {
         if (!currentUser) return;
         byId("music-status").textContent = "Consultando Spotify...";
@@ -644,6 +877,7 @@ if (!SUPABASE_CONFIGURED) {
             callback().catch((error) => {
                 const status = key === "wall" ? wallStatus
                     : key === "featured" ? featuredStatus
+                    : key === "profile-activity" ? byId("profile-activity-status")
                     : profileStatus;
                 status.textContent = "No se pudo actualizar: " + error.message;
             });
@@ -654,16 +888,21 @@ if (!SUPABASE_CONFIGURED) {
         const userId = user?.id || null;
         if (userId === handledUserId) return;
         handledUserId = userId;
+        if (byId("profile-editor-dialog").open) {
+            byId("profile-editor-dialog").close();
+        }
         if (spotifyPollTimer) clearInterval(spotifyPollTimer);
         spotifyPollTimer = null;
         spotifyPollUserId = null;
         currentUser = user;
         currentProfile = null;
+        currentBirthDate = null;
         currentSpotifyProfile = null;
         viewedProfile = null;
         viewedSpotifyProfile = null;
         viewedProfileId = null;
         isSiteAdmin = false;
+        profileComplete = false;
 
         byId("login-google").hidden = Boolean(user);
         byId("login-github").hidden = Boolean(user);
@@ -672,15 +911,14 @@ if (!SUPABASE_CONFIGURED) {
         byId("publish-post").disabled = !user;
         byId("featured-comment-body").disabled = !user;
         byId("send-featured-comment").disabled = !user;
-        byId("profile-settings").hidden = !user;
+        byId("media-upload-form").hidden = !user;
 
         if (user) {
             byId("greeting").textContent =
-                "Hola, " + (user.email || "usuario") + ".";
+                "Hola, " + userDisplayName(user) + ".";
             authStatus.textContent = "Sesión iniciada.";
             try {
                 currentProfile = await ensureProfile(user);
-                fillProfileForm();
                 const { data, error } = await supabase.rpc("is_site_admin");
                 if (error) throw error;
                 isSiteAdmin = data === true;
@@ -709,6 +947,7 @@ if (!SUPABASE_CONFIGURED) {
                     wallStatus.textContent = "No se pudo cargar el muro: " + error.message;
                 }),
             ]);
+            fillProfileForm();
         }
         renderRoute();
     }
@@ -789,10 +1028,32 @@ if (!SUPABASE_CONFIGURED) {
         if (error) authStatus.textContent = "Error al cerrar sesión: " + error.message;
     });
 
+    byId("edit-profile").addEventListener("click", () => {
+        if (!currentUser || !profileComplete) return;
+        fillProfileForm();
+        byId("profile-editor-title").textContent = "Editar perfil";
+        byId("close-profile-editor").hidden = false;
+        byId("profile-editor-dialog").showModal();
+    });
+    byId("close-profile-editor").addEventListener("click", () => {
+        if (profileComplete) byId("profile-editor-dialog").close();
+    });
+    byId("profile-setup-logout").addEventListener("click", async () => {
+        const { error } = await supabase.auth.signOut();
+        if (error) {
+            byId("profile-editor-status").textContent =
+                "No se pudo cerrar sesión: " + error.message;
+        }
+    });
+    byId("profile-editor-dialog").addEventListener("cancel", (event) => {
+        if (!profileComplete) event.preventDefault();
+    });
+
     byId("profile-form").addEventListener("submit", async (event) => {
         event.preventDefault();
         if (!currentUser) return;
 
+        const username = byId("profile-username-input").value.trim();
         const displayName = byId("profile-name-input").value.trim();
         const bio = byId("profile-bio-input").value.trim();
         const education = byId("profile-education-input").value.trim();
@@ -803,49 +1064,100 @@ if (!SUPABASE_CONFIGURED) {
         const backgroundField = byId("background-url");
         const photoUrl = safeHttpsUrl(photoField.value.trim());
         const backgroundUrl = safeHttpsUrl(backgroundField.value.trim());
-        if (!displayName || displayName.length > 40 || bio.length > 300 ||
+        if (!/^[a-z0-9_]{3,24}$/.test(username) ||
+            displayName.length > 40 || bio.length > 300 ||
             education.length > 120 || work.length > 120 ||
-            (birthDate && birthDate > byId("profile-birth-date-input").max) ||
+            !birthDate || birthDate > byId("profile-birth-date-input").max ||
+            !gender ||
             (photoField.value && !photoUrl) ||
             (backgroundField.value && !backgroundUrl)) {
-            profileStatus.textContent =
-                "Revisa el nombre, la descripción y que las URL de imágenes usen HTTPS.";
+            byId("profile-editor-status").textContent =
+                "Revisa el nombre de usuario, la fecha, el género y las URL de imágenes HTTPS.";
+            return;
+        }
+        try {
+            parseProfileCss(byId("profile-css-input").value);
+        } catch (error) {
+            byId("profile-editor-status").textContent = error.message;
             return;
         }
 
         const button = byId("save-profile");
         button.disabled = true;
-        profileStatus.textContent = "Guardando perfil...";
+        byId("profile-editor-status").textContent = "Guardando perfil...";
         try {
             const uploadedPhoto = await uploadProfileImage(byId("avatar-file").files[0], "avatar");
             const uploadedBackground =
                 await uploadProfileImage(byId("background-file").files[0], "background");
-            const { data, error } = await supabase.from("profiles").upsert({
-                id: currentUser.id,
+            const { error: profileError } = await supabase.from("profiles").update({
+                username,
                 display_name: displayName,
                 bio,
                 education,
                 work,
-                birth_date: birthDate,
                 gender,
                 photo_url: uploadedPhoto || photoUrl,
                 background_url: uploadedBackground || backgroundUrl,
                 font: byId("profile-font").value,
+                custom_css: byId("profile-css-input").value.trim(),
                 updated_at: new Date().toISOString(),
-            }).select("*").single();
-            if (error) throw error;
+            }).eq("id", currentUser.id);
+            if (profileError) throw profileError;
+            const { error: privateError } = await supabase.from("profile_private").upsert({
+                user_id: currentUser.id,
+                birth_date: birthDate,
+            });
+            if (privateError) throw privateError;
 
-            currentProfile = data;
-            viewedProfile = data;
+            await loadProfile();
+            viewedProfile = currentProfile;
             viewedSpotifyProfile = currentSpotifyProfile;
             viewedProfileId = currentUser.id;
             byId("avatar-file").value = "";
             byId("background-file").value = "";
             renderProfile();
             await loadProfileActivity(currentUser.id);
-            profileStatus.textContent = "Perfil guardado.";
+            byId("profile-editor-status").textContent = "Perfil guardado.";
+            if (profileComplete) byId("profile-editor-dialog").close();
+            renderRoute();
         } catch (error) {
-            profileStatus.textContent = "No se pudo guardar el perfil: " + error.message;
+            byId("profile-editor-status").textContent =
+                "No se pudo guardar el perfil: " + error.message;
+        } finally {
+            button.disabled = false;
+        }
+    });
+
+    byId("media-upload-form").addEventListener("submit", async (event) => {
+        event.preventDefault();
+        if (!currentUser || !profileComplete || currentUser.id !== viewedProfileId) return;
+        const file = byId("media-file").files[0];
+        if (!file) return;
+        const button = byId("upload-media");
+        button.disabled = true;
+        byId("media-status").textContent = "Subiendo imagen...";
+        let filePath;
+        try {
+            filePath = await uploadProfileMedia(file);
+            const { error } = await supabase.from("profile_media").insert({
+                user_id: currentUser.id,
+                file_path: filePath,
+                caption: byId("media-caption").value.trim(),
+            });
+            if (error) {
+                const { error: cleanupError } = await supabase.storage
+                    .from("profile-media").remove([filePath]);
+                if (cleanupError) {
+                    throw new Error(`${error.message} No se pudo limpiar el archivo: ${cleanupError.message}`);
+                }
+                throw error;
+            }
+            byId("media-file").value = "";
+            byId("media-caption").value = "";
+            byId("media-status").textContent = "Imagen agregada al perfil.";
+            await loadProfileActivity(currentUser.id);
+        } catch (error) {
+            byId("media-status").textContent = "No se pudo subir la imagen: " + error.message;
         } finally {
             button.disabled = false;
         }
